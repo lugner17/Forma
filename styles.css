@@ -713,6 +713,70 @@ a:focus-visible {
 }
 
 /* --------------------------------------------------------------------------
+   Календарь: быстрый вход
+   -------------------------------------------------------------------------- */
+
+.calendar-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 13px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.calendar-entry:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.calendar-entry:active {
+  transform: scale(0.992);
+}
+
+.calendar-entry-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.calendar-entry-icon .ic {
+  width: 19px;
+  height: 19px;
+}
+
+.calendar-entry-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.calendar-entry-copy strong {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.calendar-entry-copy small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+/* --------------------------------------------------------------------------
    Шаблоны быстрого старта
    -------------------------------------------------------------------------- */
 
@@ -770,6 +834,35 @@ a:focus-visible {
 .template-icon .ic {
   width: 19px;
   height: 19px;
+}
+
+.template-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.template-top .template-icon {
+  margin-bottom: 0;
+}
+
+.template-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
 }
 
 .template-card strong {
@@ -1091,6 +1184,19 @@ a:focus-visible {
   animation: pulseDot 1.7s ease-in-out infinite;
 }
 
+.past-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.9;
+}
+
+.workout-state.is-past {
+  color: var(--accent-text);
+}
+
 .workout-main {
   display: flex;
   flex-direction: column;
@@ -1133,6 +1239,43 @@ a:focus-visible {
 .workout-name-input:focus-visible {
   border-bottom-color: var(--accent);
   outline: none;
+}
+
+.past-info {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 7px;
+  max-width: 100%;
+  margin: 0 0 12px;
+  padding: 8px 11px;
+  border: 1px solid var(--accent-border);
+  border-radius: 13px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: left;
+  transition: background 0.15s ease;
+}
+
+.past-info:hover {
+  background: var(--accent-soft);
+  filter: brightness(1.04);
+}
+
+.past-info span {
+  min-width: 0;
+}
+
+.past-info .ic {
+  width: 15px;
+  height: 15px;
+}
+
+.past-info-edit {
+  opacity: 0.72;
 }
 
 .workout-metrics {
@@ -1185,8 +1328,72 @@ a:focus-visible {
 .ex-head {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   margin-bottom: 11px;
+}
+
+.ex-thumb-button {
+  flex: none;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  line-height: 0;
+  transition: transform 0.12s ease;
+}
+
+.ex-thumb-button:hover {
+  transform: translateY(-1px);
+}
+
+.ex-thumb-button:active {
+  transform: scale(0.96);
+}
+
+.ex-thumb {
+  display: block;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  border-radius: 15px;
+  background: var(--surface-2);
+  color: var(--accent-text);
+}
+
+.ex-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 35%;
+}
+
+.ex-thumb-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.ex-thumb-md {
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+}
+
+.ex-thumb-sm {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+}
+
+.ex-thumb-sm.ex-thumb-placeholder {
+  font-size: 17px;
 }
 
 .ex-head-copy {
@@ -2706,13 +2913,14 @@ select.input {
 
 .detail-ex-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: 10px;
   margin-bottom: 8px;
 }
 
 .detail-ex-head h3 {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 14px;
   font-weight: 700;
@@ -2720,10 +2928,21 @@ select.input {
   letter-spacing: -0.01em;
 }
 
-.detail-ex-head span {
+.detail-ex-head .ex-thumb-sm {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+
+.detail-ex-head .ex-thumb-sm.ex-thumb-placeholder {
+  font-size: 15px;
+}
+
+.detail-ex-count {
   flex: none;
   color: var(--muted);
   font-size: 10.5px;
+  line-height: 1.3;
   white-space: nowrap;
 }
 
@@ -2886,6 +3105,36 @@ select.input {
 
 .pick-row:disabled {
   opacity: 0.48;
+}
+
+.pick-row-custom {
+  padding-top: 0;
+  padding-bottom: 0;
+  cursor: default;
+}
+
+.pick-row-custom:hover {
+  background: var(--surface-2);
+}
+
+.pick-main {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+  min-height: 54px;
+  margin: 0;
+  padding: 9px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.pick-row-custom > .icon-btn {
+  flex: none;
 }
 
 .pick-row-static:hover {
@@ -3061,6 +3310,483 @@ select.input {
 }
 
 /* --------------------------------------------------------------------------
+   Календарь и прошлые тренировки
+   -------------------------------------------------------------------------- */
+
+.cal-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.cal-month-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 0 4px;
+  padding: 0 2px;
+  color: var(--muted-2);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cal-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 5px 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cal-day:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.cal-day:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.cal-day-empty {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cal-day.today {
+  color: var(--accent-text);
+  font-weight: 800;
+}
+
+.cal-day.selected {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 800;
+}
+
+.cal-day-number {
+  line-height: 1;
+}
+
+.cal-day-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 4px;
+}
+
+.cal-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+
+.cal-day.selected .cal-dot {
+  background: var(--accent-ink);
+}
+
+.cal-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 0 2px;
+}
+
+.cal-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+.cal-legend i {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+
+.calendar-day-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 13px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.calendar-day-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.calendar-day-heading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+
+.calendar-day-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.calendar-day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cal-workout {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.cal-workout:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.cal-workout-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.cal-workout-icon .ic {
+  width: 16px;
+  height: 16px;
+}
+
+.cal-workout-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cal-workout-copy strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-workout-copy small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 11px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.calendar-note .ic {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  color: var(--muted);
+}
+
+.calendar-add-btn {
+  min-height: 50px;
+}
+
+.calendar-back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  margin: -6px 0 12px -3px;
+  padding: 6px 5px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.calendar-back:hover {
+  background: var(--accent-soft);
+}
+
+.calendar-back .ic {
+  width: 15px;
+  height: 15px;
+}
+
+.past-date-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 14px;
+  padding: 11px 13px;
+  border-radius: 15px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.past-date-banner .ic {
+  width: 17px;
+  height: 17px;
+}
+
+.past-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.past-form-grid .field-label {
+  min-width: 0;
+}
+
+.past-form-grid .input {
+  min-width: 0;
+  padding: 0 11px;
+}
+
+.past-start-blank {
+  margin-bottom: 4px;
+}
+
+/* --------------------------------------------------------------------------
+   Изображения упражнений
+   -------------------------------------------------------------------------- */
+
+.exercise-image-field {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.custom-image-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 190px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface-2);
+  transition: opacity 0.2s ease;
+}
+
+.custom-image-preview img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.custom-image-preview.is-loading {
+  opacity: 0.55;
+}
+
+.custom-image-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.custom-image-placeholder .ic {
+  width: 29px;
+  height: 29px;
+  color: var(--accent-text);
+}
+
+.exercise-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exercise-image-actions .btn {
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: 13px;
+  font-size: 12.5px;
+}
+
+.exercise-image-actions [hidden] {
+  display: none;
+}
+
+.image-upload-btn {
+  margin: 0;
+  cursor: pointer;
+}
+
+.image-upload-btn:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ex-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ex-viewer-media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 300px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface-2);
+}
+
+.ex-viewer-media img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.ex-viewer-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.ex-viewer-placeholder .ic {
+  width: 34px;
+  height: 34px;
+  color: var(--accent-text);
+}
+
+.ex-viewer-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ex-viewer-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.ex-viewer-note {
+  margin: 0;
+  color: var(--muted-2);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+/* --------------------------------------------------------------------------
    Уведомления
    -------------------------------------------------------------------------- */
 
@@ -3213,6 +3939,22 @@ select.input {
     padding-left: 11px;
   }
 
+  .ex-thumb-md {
+    width: 50px;
+    height: 50px;
+    border-radius: 14px;
+  }
+
+  .ex-thumb-button {
+    border-radius: 14px;
+  }
+
+  .ex-thumb-sm {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+  }
+
   .set-row {
     grid-template-columns: 20px minmax(48px, 1fr) minmax(42px, 0.8fr) 38px 24px;
     gap: 5px;
@@ -3253,6 +3995,29 @@ select.input {
     margin-left: -15px;
     padding-right: 15px;
     padding-left: 15px;
+  }
+
+  .cal-grid,
+  .cal-weekdays {
+    gap: 3px;
+  }
+
+  .cal-day {
+    min-height: 42px;
+    border-radius: 12px;
+    font-size: 12.5px;
+  }
+
+  .calendar-day-heading {
+    font-size: 13px;
+  }
+
+  .past-form-grid {
+    gap: 8px;
+  }
+
+  .custom-image-preview {
+    height: 170px;
   }
 }
 

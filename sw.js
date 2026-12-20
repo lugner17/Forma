@@ -1,5 +1,5 @@
 /* Форма — service worker. Меняйте версию кэша при обновлении файлов приложения. */
-const CACHE_VERSION = 'forma-v1.0.0';
+const CACHE_VERSION = 'forma-v1.1.0';
 const APP_SHELL = [
   './',
   './index.html',
@@ -12,7 +12,48 @@ const APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/maskable-192.png',
-  './icons/maskable-512.png'
+  './icons/maskable-512.png',
+  './images/exercises/ab-rollout.webp',
+  './images/exercises/barbell-curl.webp',
+  './images/exercises/bench-press.webp',
+  './images/exercises/bent-over-row.webp',
+  './images/exercises/bicycle-crunch.webp',
+  './images/exercises/bodyweight-squat.webp',
+  './images/exercises/cable-fly.webp',
+  './images/exercises/calf-raise.webp',
+  './images/exercises/close-grip-push-up.webp',
+  './images/exercises/crunch.webp',
+  './images/exercises/db-bench-press.webp',
+  './images/exercises/db-curl.webp',
+  './images/exercises/deadlift.webp',
+  './images/exercises/dips.webp',
+  './images/exercises/face-pull.webp',
+  './images/exercises/front-squat.webp',
+  './images/exercises/glute-bridge.webp',
+  './images/exercises/hammer-curl.webp',
+  './images/exercises/hanging-leg-raise.webp',
+  './images/exercises/hyperextension.webp',
+  './images/exercises/incline-db-press.webp',
+  './images/exercises/lateral-raises.webp',
+  './images/exercises/lat-pulldown.webp',
+  './images/exercises/leg-curl.webp',
+  './images/exercises/leg-extension.webp',
+  './images/exercises/leg-press.webp',
+  './images/exercises/lunges.webp',
+  './images/exercises/machine-chest-press.webp',
+  './images/exercises/one-arm-db-row.webp',
+  './images/exercises/overhead-press.webp',
+  './images/exercises/plank.webp',
+  './images/exercises/pull-ups.webp',
+  './images/exercises/push-ups.webp',
+  './images/exercises/rear-delt-fly.webp',
+  './images/exercises/romanian-deadlift.webp',
+  './images/exercises/russian-twist.webp',
+  './images/exercises/seated-cable-row.webp',
+  './images/exercises/seated-shoulder-press.webp',
+  './images/exercises/skull-crusher.webp',
+  './images/exercises/squat.webp',
+  './images/exercises/triceps-pushdown.webp'
 ];
 
 self.addEventListener('install', (event) => {

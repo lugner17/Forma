@@ -1,10 +1,11 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
   const STORAGE_KEY = 'forma.state.v1';
   const DRAFT_KEY = 'forma.active.v1';
   const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const MAX_EXERCISE_IMAGE_LENGTH = 180000;
 
   const DEFAULT_SETTINGS = Object.freeze({
     theme: 'system',
@@ -62,7 +63,10 @@
     trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.2"/>',
-    activity: '<path d="M3 12h4l2.5-7 4.5 14 2.5-7H21"/>'
+    activity: '<path d="M3 12h4l2.5-7 4.5 14 2.5-7H21"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L6 21"/>',
+    camera: '<path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>'
   };
 
   const EXERCISES = [
@@ -107,7 +111,14 @@
     ['russian-twist', 'Русский твист', 'core', 'Свой вес'],
     ['bicycle-crunch', 'Велосипед', 'core', 'Свой вес'],
     ['ab-rollout', 'Ролик для пресса', 'core', 'Ролик']
-  ].map(([id, name, muscle, equipment]) => ({ id, name, muscle, equipment, custom: false }));
+  ].map(([id, name, muscle, equipment]) => ({
+    id,
+    name,
+    muscle,
+    equipment,
+    custom: false,
+    image: `./images/exercises/${id}.webp`
+  }));
 
   const BUILTIN_TEMPLATES = [
     {
@@ -193,6 +204,7 @@
     tab: 'home',
     screen: 'tabs',
     picker: { mode: null, query: '', muscle: 'all' },
+    calendar: { month: null, selectedDate: null },
     deferredPrompt: null,
     pendingImport: null
   };
@@ -399,6 +411,53 @@
     return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
   }
 
+  function monthStart(input = Date.now()) {
+    const date = new Date(input);
+    return new Date(date.getFullYear(), date.getMonth(), 1);
+  }
+
+  function pastDateMaxKey() {
+    const date = new Date();
+    date.setDate(date.getDate() - 1);
+    return dateKey(date);
+  }
+
+  function dateTimeFromKey(key, time) {
+    const [hours, minutes] = String(time).split(':').map(Number);
+    const date = dateFromKey(key);
+    date.setHours(hours, minutes, 0, 0);
+    return date.getTime();
+  }
+
+  function isValidTimeString(value) {
+    return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+  }
+
+  function normalizeExerciseImage(value) {
+    if (typeof value !== 'string') return '';
+    const data = value.trim();
+    if (!data || data.length > MAX_EXERCISE_IMAGE_LENGTH) return '';
+    if (!/^data:image\/(?:webp|png|jpe?g);base64,[A-Za-z0-9+/=]+$/i.test(data)) return '';
+    return data;
+  }
+
+  function formatFullWeekdayDate(timestamp) {
+    const date = new Date(timestamp);
+    return cap(`${WEEKDAYS[date.getDay()]}, ${date.getDate()} ${MONTHS_GEN[date.getMonth()]} ${date.getFullYear()}`);
+  }
+
+  function formatCompactDate(timestamp) {
+    const date = new Date(timestamp);
+    if (date.getFullYear() === new Date().getFullYear()) return formatShortDate(timestamp);
+    return `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]} ${date.getFullYear()}`;
+  }
+
+  function formatDayMonthGenitive(timestamp) {
+    const date = new Date(timestamp);
+    const year = date.getFullYear() === new Date().getFullYear() ? '' : ` ${date.getFullYear()}`;
+    return `${date.getDate()} ${MONTHS_GEN[date.getMonth()]}${year}`;
+  }
+
   // ---------------------------------------------------------------------------
   // Data loading / normalisation
   // ---------------------------------------------------------------------------
@@ -494,6 +553,7 @@
           name,
           muscle: MUSCLES[rawExercise.muscle] ? rawExercise.muscle : 'other',
           equipment: safeText(rawExercise.equipment, 'Другое', 30),
+          image: normalizeExerciseImage(rawExercise.image),
           custom: true
         };
       })
@@ -588,8 +648,10 @@
       })
       .filter(Boolean);
     const startedAt = toTimestamp(raw.startedAt, Date.now());
+    const backdated = Boolean(raw.backdated);
+    const durationMin = backdated ? clampInt(raw.durationMin, 5, 600, 60) : null;
     let restTimer = null;
-    if (raw.restTimer && typeof raw.restTimer === 'object') {
+    if (!backdated && raw.restTimer && typeof raw.restTimer === 'object') {
       const endsAt = cleanNumber(raw.restTimer.endsAt, 0);
       const duration = cleanNumber(raw.restTimer.duration, 0);
       if (endsAt > Date.now() && duration > 0) restTimer = { endsAt, duration };
@@ -599,7 +661,9 @@
       name: typeof raw.name === 'string' ? raw.name.slice(0, 40) : 'Тренировка',
       startedAt,
       exercises,
-      restTimer
+      restTimer,
+      backdated,
+      durationMin
     };
   }
 
@@ -628,8 +692,10 @@
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      return true;
     } catch (error) {
       console.warn('Не удалось сохранить данные', error);
+      return false;
     }
   }
 
@@ -661,7 +727,7 @@
   }
 
   function sortedWorkouts() {
-    return [...state.workouts].sort((a, b) => b.finishedAt - a.finishedAt);
+    return [...state.workouts].sort((a, b) => (b.startedAt - a.startedAt) || (b.finishedAt - a.finishedAt));
   }
 
   function templateMinutes(template) {
@@ -674,7 +740,7 @@
     const start = startOfWeek(new Date());
     const end = new Date(start);
     end.setDate(end.getDate() + 7);
-    const workouts = state.workouts.filter((workout) => workout.finishedAt >= start.getTime() && workout.finishedAt < end.getTime());
+    const workouts = state.workouts.filter((workout) => workout.startedAt >= start.getTime() && workout.startedAt < end.getTime());
     return {
       count: workouts.length,
       volume: workouts.reduce((sum, workout) => sum + workout.totalVolume, 0),
@@ -690,7 +756,7 @@
       start.setDate(start.getDate() - index * 7);
       const end = new Date(start);
       end.setDate(end.getDate() + 7);
-      const workouts = state.workouts.filter((workout) => workout.finishedAt >= start.getTime() && workout.finishedAt < end.getTime());
+      const workouts = state.workouts.filter((workout) => workout.startedAt >= start.getTime() && workout.startedAt < end.getTime());
       weeks.push({
         start: start.getTime(),
         end: end.getTime(),
@@ -745,8 +811,9 @@
     return exercise ? exercise.sets.find((set) => set.id === setId) || null : null;
   }
 
-  function previousSetsFor(exerciseId) {
+  function previousSetsFor(exerciseId, before = Infinity) {
     for (const workout of sortedWorkouts()) {
+      if (workout.finishedAt > before) continue;
       const exercise = workout.exercises.find((item) => item.exerciseId === exerciseId);
       if (exercise) return exercise.sets.map((set) => ({ weight: set.weight, reps: set.reps }));
     }
@@ -776,8 +843,8 @@
     return bestReps;
   }
 
-  function makeDraftExercise(exercise, plannedSets, plannedReps) {
-    const previous = previousSetsFor(exercise.id);
+  function makeDraftExercise(exercise, plannedSets, plannedReps, beforeTimestamp = Infinity) {
+    const previous = previousSetsFor(exercise.id, beforeTimestamp);
     const count = plannedSets > 0 ? plannedSets : (previous.length ? Math.min(previous.length, 12) : 3);
     const sets = [];
     for (let index = 0; index < count; index += 1) {
@@ -801,7 +868,7 @@
 
   function buildPrMap(workouts) {
     const best = new Map();
-    const sorted = [...workouts].sort((a, b) => b.finishedAt - a.finishedAt);
+    const sorted = [...workouts].sort((a, b) => (b.startedAt - a.startedAt) || (b.finishedAt - a.finishedAt));
     sorted.forEach((workout) => {
       workout.exercises.forEach((exercise) => {
         exercise.sets.forEach((set) => {
@@ -813,7 +880,7 @@
               name: exercise.name,
               weight: set.weight,
               reps: set.reps,
-              achievedAt: workout.finishedAt
+              achievedAt: workout.startedAt
             });
           }
         });
@@ -868,8 +935,9 @@
       .filter(Boolean);
     if (!exercises.length) return null;
 
-    const finishedAt = Date.now();
     const startedAt = draft.startedAt;
+    const durationMin = draft.backdated ? clampInt(draft.durationMin, 5, 600, 60) : null;
+    const finishedAt = draft.backdated ? startedAt + durationMin * 60 * 1000 : Date.now();
     const totalVolume = exercises.reduce(
       (sum, exercise) => sum + exercise.sets.reduce((exerciseSum, set) => exerciseSum + set.weight * set.reps, 0),
       0
@@ -879,7 +947,7 @@
       name: (draft.name || '').trim().slice(0, 40) || 'Тренировка',
       startedAt,
       finishedAt,
-      durationSec: Math.max(1, Math.round((finishedAt - startedAt) / 1000)),
+      durationSec: draft.backdated ? durationMin * 60 : Math.max(1, Math.round((finishedAt - startedAt) / 1000)),
       exercises,
       totalVolume: Math.round(totalVolume * 100) / 100,
       totalSets: exercises.reduce((sum, exercise) => sum + exercise.sets.length, 0)
@@ -1074,14 +1142,18 @@
 
   function renderActiveBanner() {
     if (!draft) return '';
+    const isPast = Boolean(draft.backdated);
     const timer = formatClock((Date.now() - draft.startedAt) / 1000);
     const name = draft.name.trim() || 'Тренировка';
+    const detail = isPast
+      ? `${formatShortDate(draft.startedAt)} · прошлая тренировка`
+      : `<span id="banner-timer">${timer}</span>`;
     return `
       <button class="active-banner" type="button" data-action="resume-workout">
         <span class="banner-dot" aria-hidden="true"></span>
         <span class="banner-copy">
-          <strong>Тренировка идёт</strong>
-          <small>${esc(name)} · <span id="banner-timer">${timer}</span></small>
+          <strong>${isPast ? 'Прошлая тренировка' : 'Тренировка идёт'}</strong>
+          <small>${esc(name)} · ${detail}</small>
         </span>
         <span class="banner-cta">Продолжить ${icon('chevronRight')}</span>
       </button>
@@ -1089,7 +1161,7 @@
   }
 
   function renderWorkoutRow(workout) {
-    const date = new Date(workout.finishedAt);
+    const date = new Date(workout.startedAt);
     const meta = `${workout.exercises.length} упр. · ${workout.totalSets} ${plural(workout.totalSets, ['подход', 'подхода', 'подходов'])}`;
     return `
       <button class="workout-row" type="button" data-action="open-workout" data-id="${esc(workout.id)}">
@@ -1107,11 +1179,36 @@
   function renderTemplateCard(template) {
     return `
       <button class="template-card" type="button" data-action="start-template" data-template-id="${esc(template.id)}">
-        <span class="template-icon">${icon(template.icon || 'dumbbell')}</span>
+        <span class="template-top">
+          <span class="template-icon">${icon(template.icon || 'dumbbell')}</span>
+          ${template.custom ? '<span class="template-badge">Моё</span>' : ''}
+        </span>
         <strong>${esc(template.name)}</strong>
         <small class="template-meta">${template.exercises.length} упр. · ${templateMinutes(template)} мин</small>
       </button>
     `;
+  }
+
+  function renderCalendarEntry(title, subtitle) {
+    return `
+      <button class="calendar-entry" type="button" data-action="open-calendar">
+        <span class="calendar-entry-icon">${icon('calendar')}</span>
+        <span class="calendar-entry-copy">
+          <strong>${esc(title)}</strong>
+          <small>${esc(subtitle)}</small>
+        </span>
+        ${icon('chevronRight', 'row-chevron')}
+      </button>
+    `;
+  }
+
+  function renderExerciseThumb(exercise, extraClass = '') {
+    const source = exercise && typeof exercise.image === 'string' ? exercise.image : '';
+    if (source) {
+      return `<span class="ex-thumb ${extraClass}"><img src="${esc(source)}" alt="" loading="lazy" decoding="async"></span>`;
+    }
+    const letter = ((exercise && exercise.name) || 'Ф').trim().charAt(0).toUpperCase() || 'Ф';
+    return `<span class="ex-thumb ex-thumb-placeholder ${extraClass}" aria-hidden="true">${esc(letter)}</span>`;
   }
 
   function weekHint(count, goal) {
@@ -1131,6 +1228,7 @@
     const progress = goal > 0 ? Math.min(100, Math.round((week.count / goal) * 100)) : 0;
     const recent = sortedWorkouts().slice(0, 3);
     const greeting = greetingText();
+    const quickTemplates = [...state.templates, ...BUILTIN_TEMPLATES].slice(0, Math.max(4, state.templates.length + 2));
 
     return `
       <section class="greeting">
@@ -1157,13 +1255,14 @@
           <button class="btn btn-primary btn-lg start-cta" type="button" data-action="open-start">
             ${icon('plus')} Начать тренировку
           </button>
+          ${renderCalendarEntry('Прошлая тренировка', 'Выбрать дату в календаре')}
           <section class="section">
             <div class="section-head">
               <h2>Быстрый старт</h2>
               <button class="text-btn" type="button" data-action="open-start">Все</button>
             </div>
             <div class="template-scroll">
-              ${BUILTIN_TEMPLATES.slice(0, 4).map(renderTemplateCard).join('')}
+              ${quickTemplates.map(renderTemplateCard).join('')}
             </div>
           </section>
         </div>
@@ -1187,14 +1286,16 @@
   function historyView() {
     const workouts = sortedWorkouts();
     const banner = draft ? renderActiveBanner() : '';
+    const calendarEntry = renderCalendarEntry('Календарь тренировок', 'Выбрать день и добавить тренировку');
 
     if (!workouts.length) {
       return `
         ${banner}
+        ${calendarEntry}
         <div class="empty">
           <div class="empty-icon">${icon('history')}</div>
           <h3>История пока пуста</h3>
-          <p>Завершённые тренировки будут собираться здесь. Начните первую — и она появится в журнале.</p>
+          <p>Завершённые тренировки будут собираться здесь. Начните первую или добавьте прошедшую через календарь.</p>
           ${!draft ? `<button class="btn btn-primary" type="button" data-action="open-start">${icon('plus')} Начать тренировку</button>` : ''}
         </div>
       `;
@@ -1203,10 +1304,10 @@
     const groups = [];
     const groupMap = new Map();
     workouts.forEach((workout) => {
-      const date = new Date(workout.finishedAt);
+      const date = new Date(workout.startedAt);
       const key = `${date.getFullYear()}-${date.getMonth()}`;
       if (!groupMap.has(key)) {
-        const group = { label: formatMonthYear(workout.finishedAt), items: [] };
+        const group = { label: formatMonthYear(workout.startedAt), items: [] };
         groupMap.set(key, group);
         groups.push(group);
       }
@@ -1216,6 +1317,7 @@
     const totalVolume = workouts.reduce((sum, workout) => sum + workout.totalVolume, 0);
     return `
       ${banner}
+      ${calendarEntry}
       <div class="list-intro">
         <span>${workouts.length} ${plural(workouts.length, ['тренировка', 'тренировки', 'тренировок'])}</span>
         <span>${fmtVolume(totalVolume)} кг объёма</span>
@@ -1516,12 +1618,16 @@
   }
 
   function renderExerciseCard(exercise) {
-    const previous = previousSetsFor(exercise.exerciseId);
+    const previous = previousSetsFor(exercise.exerciseId, draft ? draft.startedAt : Infinity);
     const lastPrevious = previous.length ? previous[previous.length - 1] : null;
     const subtitle = `${muscleLabel(exercise.muscle)}${lastPrevious ? ` · прошлый раз ${performanceLabel(lastPrevious.weight, lastPrevious.reps)}` : ''}`;
+    const libraryExercise = findExercise(exercise.exerciseId) || { name: exercise.name, image: '' };
     return `
       <section class="ex-card" id="ex-${esc(exercise.id)}">
         <div class="ex-head">
+          <button class="ex-thumb-button" type="button" data-action="open-exercise-image" data-exercise-id="${esc(exercise.exerciseId)}" aria-label="Открыть изображение упражнения «${esc(exercise.name)}»">
+            ${renderExerciseThumb(libraryExercise, 'ex-thumb-md')}
+          </button>
           <div class="ex-head-copy">
             <h3 class="ex-name">${esc(exercise.name)}</h3>
             <p class="ex-sub">${esc(subtitle)}</p>
@@ -1542,7 +1648,7 @@
   }
 
   function renderRestBar() {
-    if (!draft || !draft.restTimer) return '';
+    if (!draft || draft.backdated || !draft.restTimer) return '';
     const remaining = Math.max(0, (draft.restTimer.endsAt - Date.now()) / 1000);
     const progress = clamp((remaining / draft.restTimer.duration) * 100, 0, 100);
     return `
@@ -1559,19 +1665,29 @@
 
   function workoutView() {
     const stats = getDraftStats();
+    const isPast = Boolean(draft.backdated);
+    const durationMin = isPast ? clampInt(draft.durationMin, 5, 600, 60) : null;
     const elapsed = (Date.now() - draft.startedAt) / 1000;
+    const pastLabel = isPast ? `${formatCompactDate(draft.startedAt)} · ${formatTime(draft.startedAt)} · ${durationMin} мин` : '';
     return `
       <header class="workout-topbar">
         <button class="icon-btn" type="button" data-action="minimize-workout" aria-label="Свернуть тренировку">${icon('chevronLeft')}</button>
-        <span class="workout-state"><span class="live-dot" aria-hidden="true"></span>идёт тренировка</span>
+        <span class="workout-state ${isPast ? 'is-past' : ''}"><span class="${isPast ? 'past-dot' : 'live-dot'}" aria-hidden="true"></span>${isPast ? 'прошлая тренировка' : 'идёт тренировка'}</span>
         <button class="icon-btn" type="button" data-action="open-workout-menu" aria-label="Меню тренировки">${icon('more')}</button>
       </header>
       <main class="workout-main">
         <section class="workout-hero">
           <p class="eyebrow">${formatWeekdayDate(draft.startedAt)}</p>
           <input class="workout-name-input" type="text" data-input="workout-name" value="${esc(draft.name)}" placeholder="Тренировка" maxlength="40" aria-label="Название тренировки" autocomplete="off">
+          ${isPast ? `
+            <button class="past-info" type="button" data-action="edit-past-details" aria-label="Изменить дату, время и длительность тренировки">
+              ${icon('calendar')}
+              <span>${esc(pastLabel)}</span>
+              ${icon('edit', 'past-info-edit')}
+            </button>
+          ` : ''}
           <div class="workout-metrics">
-            <span class="metric-pill">${icon('timer')}<b id="workout-timer">${formatClock(elapsed)}</b></span>
+            ${isPast ? '' : `<span class="metric-pill">${icon('timer')}<b id="workout-timer">${formatClock(elapsed)}</b></span>`}
             <span class="metric-pill">${icon('layers')}<span>${stats.exerciseCount} ${plural(stats.exerciseCount, ['упражнение', 'упражнения', 'упражнений'])}</span></span>
             <span class="metric-pill">${icon('dumbbell')}<span><b id="workout-volume">${fmtVolume(stats.actualVolume)}</b> кг</span></span>
           </div>
@@ -1582,7 +1698,9 @@
             : `<div class="empty workout-empty">
                 <div class="empty-icon">${icon('dumbbell')}</div>
                 <h3>Добавьте первое упражнение</h3>
-                <p>Выберите упражнение из справочника или создайте своё. Количество подходов можно менять в любой момент.</p>
+                <p>${isPast
+                  ? 'Выберите упражнения, которые были выполнены, и заполните подходы. Дату и длительность можно изменить в любой момент.'
+                  : 'Выберите упражнение из справочника или создайте своё. Количество подходов можно менять в любой момент.'}</p>
                 <button class="btn btn-primary" type="button" data-action="open-exercise-picker">${icon('plus')} Добавить упражнение</button>
               </div>`}
         </div>
@@ -1594,7 +1712,7 @@
           <strong>${stats.doneSets} из ${stats.totalSets}</strong>
           <span>подходов отмечено</span>
         </div>
-        <button class="btn btn-primary" type="button" data-action="finish-workout">${icon('check')} Завершить</button>
+        <button class="btn btn-primary" type="button" data-action="finish-workout">${icon('check')} ${isPast ? 'Сохранить' : 'Завершить'}</button>
       </footer>
     `;
   }
@@ -1603,10 +1721,10 @@
   // Sheets
   // ---------------------------------------------------------------------------
 
-  function startOption(template) {
+  function startOption(template, action = 'start-template') {
     const count = template.exercises.length;
     return `
-      <button class="start-option" type="button" data-action="start-template" data-template-id="${esc(template.id)}">
+      <button class="start-option" type="button" data-action="${action}" data-template-id="${esc(template.id)}">
         <span class="start-icon">${icon(template.icon || 'dumbbell')}</span>
         <span class="start-copy">
           <strong>${esc(template.name)}</strong>
@@ -1639,9 +1757,9 @@
           <span class="start-copy"><strong>Пустая тренировка</strong><small>Собрать с нуля</small></span>
           ${icon('chevronRight', 'start-chevron')}
         </button>
-        <h3 class="sheet-section-title">Программы</h3>
-        <div class="start-list">${BUILTIN_TEMPLATES.map(startOption).join('')}</div>
         ${customTemplates ? `<h3 class="sheet-section-title">Мои шаблоны</h3><div class="start-list">${customTemplates}</div>` : ''}
+        <h3 class="sheet-section-title">Программы</h3>
+        <div class="start-list">${BUILTIN_TEMPLATES.map((template) => startOption(template)).join('')}</div>
       `
     });
   }
@@ -1700,6 +1818,7 @@
         <h3 class="pick-group-title">${MUSCLES[group.muscle] || MUSCLES.other}</h3>
         ${group.items.map((exercise) => {
           const added = mode === 'add' && draft ? draft.exercises.some((item) => item.exerciseId === exercise.id) : false;
+          const thumb = renderExerciseThumb(exercise, 'ex-thumb-sm');
           const copy = `
             <span class="pick-name">
               <strong>${esc(exercise.name)}</strong>
@@ -1709,38 +1828,77 @@
           if (mode === 'add') {
             return `
               <button class="pick-row" type="button" data-action="add-exercise" data-id="${esc(exercise.id)}" ${added ? 'disabled' : ''}>
-                ${copy}
+                ${thumb}${copy}
                 <span class="pick-add ${added ? 'is-added' : ''}">${icon(added ? 'check' : 'plus')}</span>
               </button>
             `;
           }
-          return `<div class="pick-row pick-row-static">${copy}</div>`;
+          if (exercise.custom) {
+            return `
+              <div class="pick-row pick-row-custom">
+                <button class="pick-main" type="button" data-action="open-exercise-image" data-exercise-id="${esc(exercise.id)}" aria-label="Открыть изображение упражнения «${esc(exercise.name)}»">
+                  ${thumb}${copy}
+                </button>
+                <button class="icon-btn ghost sm" type="button" data-action="edit-custom-exercise" data-id="${esc(exercise.id)}" aria-label="Редактировать упражнение «${esc(exercise.name)}»">${icon('edit')}</button>
+              </div>
+            `;
+          }
+          return `
+            <button class="pick-row" type="button" data-action="open-exercise-image" data-exercise-id="${esc(exercise.id)}" aria-label="Открыть изображение упражнения «${esc(exercise.name)}»">
+              ${thumb}${copy}
+              <span class="pick-add">${icon('image')}</span>
+            </button>
+          `;
         }).join('')}
       </section>
     `).join('');
   }
 
-  function openCustomExerciseForm() {
+  function openCustomExerciseForm(exerciseId = null) {
+    const editing = exerciseId
+      ? state.customExercises.find((exercise) => exercise.id === exerciseId) || null
+      : null;
+    const currentImage = editing ? normalizeExerciseImage(editing.image) : '';
     openSheet({
       kicker: 'Свой справочник',
-      title: 'Новое упражнение',
+      title: editing ? 'Редактировать упражнение' : 'Новое упражнение',
       body: `
-        <form class="form-stack" data-form="custom-exercise" novalidate>
+        <form class="form-stack" data-form="custom-exercise" data-exercise-id="${editing ? esc(editing.id) : ''}" novalidate>
+          <div class="exercise-image-field">
+            <div class="custom-image-preview" id="custom-image-preview">
+              ${currentImage
+                ? `<img src="${esc(currentImage)}" alt="Изображение упражнения">`
+                : `<div class="custom-image-placeholder">${icon('camera')}<span>Добавьте фото упражнения</span></div>`}
+            </div>
+            <div class="exercise-image-actions">
+              <label class="btn btn-secondary btn-compact image-upload-btn">
+                ${icon('camera')} Выбрать фото
+                <input id="custom-exercise-image" type="file" accept="image/*" hidden>
+              </label>
+              <button class="btn btn-ghost btn-compact" type="button" data-action="remove-exercise-image" ${currentImage ? '' : 'hidden'}>${icon('x')} Убрать</button>
+            </div>
+            <p class="form-hint">JPG, PNG или WebP. Фото уменьшится до 640 px по длинной стороне и сохранится только на этом устройстве.</p>
+            <input type="hidden" name="image" value="${esc(currentImage)}">
+          </div>
           <label class="field-label">Название
-            <input class="input" type="text" name="name" maxlength="40" placeholder="Например, Тяга Т-грифа" autocomplete="off" required>
+            <input class="input" type="text" name="name" maxlength="40" placeholder="Например, Тяга Т-грифа" value="${editing ? esc(editing.name) : ''}" autocomplete="off" required>
           </label>
           <label class="field-label">Группа мышц
             <select class="input" name="muscle">
-              ${MUSCLE_ORDER.map((muscle) => `<option value="${muscle}">${MUSCLES[muscle]}</option>`).join('')}
+              ${MUSCLE_ORDER.map((muscle) => `<option value="${muscle}" ${editing && editing.muscle === muscle ? 'selected' : ''}>${MUSCLES[muscle]}</option>`).join('')}
             </select>
           </label>
           <label class="field-label">Инвентарь
-            <input class="input" type="text" name="equipment" maxlength="30" placeholder="Штанга, гантели, свой вес…" autocomplete="off">
+            <input class="input" type="text" name="equipment" maxlength="30" placeholder="Штанга, гантели, свой вес…" value="${editing ? esc(editing.equipment) : ''}" autocomplete="off">
           </label>
-          <p class="form-hint">Упражнение сохранится в вашем справочнике и сразу добавится в тренировку.</p>
+          <p class="form-hint">${editing
+            ? 'Изменения применятся к упражнению в справочнике, тренировках и истории.'
+            : 'Упражнение сохранится в вашем справочнике и сразу добавится в тренировку.'}</p>
           <div class="sheet-actions">
-            <button class="btn btn-primary btn-block" type="submit">${icon('check')} Добавить упражнение</button>
-            <button class="btn btn-ghost btn-block" type="button" data-action="open-exercise-picker">Назад к списку</button>
+            <button class="btn btn-primary btn-block" type="submit">${icon('check')} ${editing ? 'Сохранить изменения' : 'Добавить упражнение'}</button>
+            ${editing
+              ? `<button class="btn btn-ghost btn-block" type="button" data-action="open-exercise-image" data-exercise-id="${esc(editing.id)}">Назад к упражнению</button>`
+              : `<button class="btn btn-ghost btn-block" type="button" data-action="open-exercise-picker">Назад к списку</button>`}
           </div>
         </form>
       `
@@ -1749,12 +1907,24 @@
 
   function openWorkoutMenu() {
     if (!draft) return;
+    const isPast = Boolean(draft.backdated);
     const canSave = draft.exercises.length > 0;
     openSheet({
-      kicker: 'Тренировка',
+      kicker: isPast ? 'Прошлая тренировка' : 'Тренировка',
       title: 'Действия',
       body: `
         <div class="menu-list">
+          ${isPast ? `
+            <button class="nav-row" type="button" data-action="edit-past-details">
+              <span class="row-icon">${icon('calendar')}</span>
+              <span class="nav-row-copy">
+                <strong>Изменить дату и время</strong>
+                <span>Дата, время начала и длительность</span>
+              </span>
+              ${icon('chevronRight', 'row-chevron')}
+            </button>
+            <div class="divider"></div>
+          ` : ''}
           <button class="nav-row" type="button" data-action="save-template" ${canSave ? '' : 'disabled'}>
             <span class="row-icon">${icon('layers')}</span>
             <span class="nav-row-copy">
@@ -1767,8 +1937,8 @@
           <button class="nav-row danger" type="button" data-action="discard-workout">
             <span class="row-icon">${icon('trash')}</span>
             <span class="nav-row-copy">
-              <strong>Отменить тренировку</strong>
-              <span>Данные не сохранятся</span>
+              <strong>${isPast ? 'Отменить добавление' : 'Отменить тренировку'}</strong>
+              <span>${isPast ? 'Прошлая тренировка не сохранится' : 'Данные не сохранятся'}</span>
             </span>
           </button>
         </div>
@@ -1804,16 +1974,17 @@
   function openDiscardConfirm() {
     if (!draft) return;
     const stats = getDraftStats();
+    const isPast = Boolean(draft.backdated);
     openSheet({
       kicker: 'Отмена',
-      title: 'Отменить тренировку?',
+      title: isPast ? 'Отменить добавление?' : 'Отменить тренировку?',
       body: `
         <p class="sheet-lead">${stats.actualSets > 0
           ? 'Введённые подходы не сохранятся. Это действие нельзя отменить.'
-          : 'Тренировка ещё не содержит данных. Её можно будет начать заново.'}</p>
+          : (isPast ? 'Прошлая тренировка ещё не содержит данных. Её можно будет добавить заново.' : 'Тренировка ещё не содержит данных. Её можно будет начать заново.')}</p>
         <div class="sheet-actions">
-          <button class="btn btn-primary btn-block" type="button" data-action="close-sheet">Продолжить тренировку</button>
-          <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="discard-confirm">${icon('trash')} Отменить тренировку</button>
+          <button class="btn btn-primary btn-block" type="button" data-action="close-sheet">${isPast ? 'Вернуться к тренировке' : 'Продолжить тренировку'}</button>
+          <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="discard-confirm">${icon('trash')} ${isPast ? 'Отменить добавление' : 'Отменить тренировку'}</button>
         </div>
       `
     });
@@ -1822,15 +1993,19 @@
   function openFinishFlow() {
     if (!draft) return;
     const stats = getDraftStats();
+    const isPast = Boolean(draft.backdated);
+    const continueLabel = isPast ? 'Вернуться к тренировке' : 'Продолжить тренировку';
+    const saveTitle = isPast ? 'Сохранить тренировку?' : 'Завершить тренировку?';
+    const kicker = isPast ? 'Сохранение' : 'Завершение';
     if (stats.actualSets === 0) {
       openSheet({
-        kicker: 'Завершение',
-        title: 'Завершить без подходов?',
+        kicker,
+        title: isPast ? 'Сохранить без подходов?' : 'Завершить без подходов?',
         body: `
-          <p class="sheet-lead">Вы ещё не заполнили ни одного подхода. Тренировка не будет сохранена.</p>
+          <p class="sheet-lead">Вы ещё не заполнили ни одного подхода. ${isPast ? 'Прошлая тренировка не будет сохранена.' : 'Тренировка не будет сохранена.'}</p>
           <div class="sheet-actions">
-            <button class="btn btn-primary btn-block" type="button" data-action="close-sheet">Продолжить тренировку</button>
-            <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="discard-confirm">${icon('trash')} Завершить без сохранения</button>
+            <button class="btn btn-primary btn-block" type="button" data-action="close-sheet">${continueLabel}</button>
+            <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="discard-confirm">${icon('trash')} ${isPast ? 'Закрыть без сохранения' : 'Завершить без сохранения'}</button>
           </div>
         `
       });
@@ -1844,50 +2019,57 @@
         : '';
       const pendingText = `Ещё ${pendingCount} ${plural(pendingCount, ['подход', 'подхода', 'подходов'])} ${pendingCount === 1 ? 'заполнен' : 'заполнено'}, но ${pendingCount === 1 ? 'не отмечен' : 'не отмечены'}.`;
       openSheet({
-        kicker: 'Завершение',
-        title: 'Завершить тренировку?',
+        kicker,
+        title: saveTitle,
         body: `
           <p class="sheet-lead">${doneText}${pendingText} Что сохранить?</p>
           <div class="sheet-actions">
             <button class="btn btn-primary btn-block" type="button" data-action="finish-save-all">${icon('check')} Сохранить все (${stats.actualSets})</button>
             ${stats.doneSets > 0 ? `<button class="btn btn-secondary btn-block" type="button" data-action="finish-confirm">${icon('check')} Только отмеченные (${stats.doneSets})</button>` : ''}
-            <button class="btn btn-ghost btn-block" type="button" data-action="close-sheet">Продолжить тренировку</button>
+            <button class="btn btn-ghost btn-block" type="button" data-action="close-sheet">${continueLabel}</button>
           </div>
         `
       });
       return;
     }
 
-    const elapsed = (Date.now() - draft.startedAt) / 1000;
+    const elapsed = isPast
+      ? clampInt(draft.durationMin, 5, 600, 60) * 60
+      : (Date.now() - draft.startedAt) / 1000;
     const name = (draft.name || '').trim() || 'Тренировка';
     openSheet({
-      kicker: 'Завершение',
-      title: 'Завершить тренировку?',
+      kicker,
+      title: saveTitle,
       body: `
-        <p class="sheet-lead">Тренировка «${esc(name)}» будет сохранена в журнале.</p>
+        <p class="sheet-lead">${isPast
+          ? `Тренировка «${esc(name)}» за ${formatDayMonthGenitive(draft.startedAt)} будет добавлена в журнал.`
+          : `Тренировка «${esc(name)}» будет сохранена в журнале.`}</p>
         <div class="finish-preview">
-          <div><strong>${formatClock(elapsed)}</strong><span>время</span></div>
+          <div><strong>${isPast ? formatDuration(elapsed) : formatClock(elapsed)}</strong><span>время</span></div>
           <div><strong>${stats.doneSets}</strong><span>подходов</span></div>
           <div><strong>${fmtVolume(stats.doneVolume)}</strong><span>кг объём</span></div>
         </div>
         <div class="sheet-actions">
-          <button class="btn btn-primary btn-block" type="button" data-action="finish-confirm">${icon('check')} Сохранить и завершить</button>
-          <button class="btn btn-ghost btn-block" type="button" data-action="close-sheet">Продолжить тренировку</button>
+          <button class="btn btn-primary btn-block" type="button" data-action="finish-confirm">${icon('check')} ${isPast ? 'Сохранить в историю' : 'Сохранить и завершить'}</button>
+          <button class="btn btn-ghost btn-block" type="button" data-action="close-sheet">${continueLabel}</button>
         </div>
       `
     });
   }
 
-  function openFinishSummary(workout, newPrs) {
+  function openFinishSummary(workout, newPrs, { backdated = false } = {}) {
     const prText = newPrs.slice(0, 3).map((record) => `${esc(record.name)} — ${fmtNumber(record.weight)} кг × ${record.reps}`).join(' · ');
+    const pastLabel = formatDayMonthGenitive(workout.startedAt);
     openSheet({
       kicker: 'Готово',
-      title: 'Тренировка завершена',
+      title: backdated ? 'Тренировка добавлена' : 'Тренировка завершена',
       body: `
         <div class="success-hero">
           <div class="success-badge">${icon('check')}</div>
-          <h3 class="success-title">Отличная работа!</h3>
-          <p class="success-copy">«${esc(workout.name)}» сохранена в журнале.</p>
+          <h3 class="success-title">${backdated ? 'Запись добавлена' : 'Отличная работа!'}</h3>
+          <p class="success-copy">${backdated
+            ? `«${esc(workout.name)}» за ${pastLabel} добавлена в журнал.`
+            : `«${esc(workout.name)}» сохранена в журнале.`}</p>
         </div>
         <div class="summary-grid">
           <div><span>Время</span><strong>${formatDuration(workout.durationSec)}</strong></div>
@@ -1930,22 +2112,26 @@
           <div><span>Объём</span><strong>${fmtVolume(workout.totalVolume)} кг</strong></div>
           <div><span>Упражнения</span><strong>${workout.exercises.length}</strong></div>
         </div>
-        ${workout.exercises.map((exercise) => `
-          <section class="detail-ex">
-            <div class="detail-ex-head">
-              <h3>${esc(exercise.name)}</h3>
-              <span>${exercise.sets.length} ${plural(exercise.sets.length, ['подход', 'подхода', 'подходов'])}</span>
-            </div>
-            <div class="detail-sets">
-              ${exercise.sets.map((set, index) => `
-                <div class="detail-set">
-                  <span class="detail-set-num">${index + 1}</span>
-                  <span>${performanceLabel(set.weight, set.reps)}</span>
-                </div>
-              `).join('')}
-            </div>
-          </section>
-        `).join('')}
+        ${workout.exercises.map((exercise) => {
+          const libraryExercise = findExercise(exercise.exerciseId) || { name: exercise.name, image: '' };
+          return `
+            <section class="detail-ex">
+              <div class="detail-ex-head">
+                ${renderExerciseThumb(libraryExercise, 'ex-thumb-sm')}
+                <h3>${esc(exercise.name)}</h3>
+                <span class="detail-ex-count">${exercise.sets.length} ${plural(exercise.sets.length, ['подход', 'подхода', 'подходов'])}</span>
+              </div>
+              <div class="detail-sets">
+                ${exercise.sets.map((set, index) => `
+                  <div class="detail-set">
+                    <span class="detail-set-num">${index + 1}</span>
+                    <span>${performanceLabel(set.weight, set.reps)}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+          `;
+        }).join('')}
         <div class="sheet-actions">
           <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="delete-workout" data-id="${esc(workout.id)}">${icon('trash')} Удалить тренировку</button>
         </div>
@@ -1960,11 +2146,244 @@
       kicker: 'Удаление',
       title: 'Удалить тренировку?',
       body: `
-        <p class="sheet-lead">«${esc(workout.name)}» от ${formatDayMonthYear(workout.finishedAt)} будет удалена из истории и статистики. Это действие нельзя отменить.</p>
+        <p class="sheet-lead">«${esc(workout.name)}» от ${formatDayMonthYear(workout.startedAt)} будет удалена из истории и статистики. Это действие нельзя отменить.</p>
         <div class="sheet-actions">
           <button class="btn btn-secondary btn-block" type="button" data-action="open-workout" data-id="${esc(workout.id)}">Назад</button>
           <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="delete-workout-confirm" data-id="${esc(workout.id)}">${icon('trash')} Удалить</button>
         </div>
+      `
+    });
+  }
+
+  function openExerciseImageSheet(exerciseId) {
+    const exercise = findExercise(exerciseId);
+    if (!exercise) {
+      toast('Упражнение не найдено');
+      return;
+    }
+    const image = typeof exercise.image === 'string' ? exercise.image : '';
+    const isCustom = Boolean(exercise.custom);
+    openSheet({
+      kicker: 'Упражнение',
+      title: exercise.name,
+      body: `
+        <div class="ex-viewer">
+          <div class="ex-viewer-media">
+            ${image
+              ? `<img src="${esc(image)}" alt="Изображение упражнения «${esc(exercise.name)}»">`
+              : `<div class="ex-viewer-placeholder">${icon('camera')}<span>${isCustom ? 'У этого упражнения пока нет изображения' : 'Изображение недоступно'}</span></div>`}
+          </div>
+          <div class="ex-viewer-tags">
+            <span class="ex-viewer-tag">${esc(muscleLabel(exercise.muscle))}</span>
+            <span class="ex-viewer-tag">${esc(exercise.equipment)}</span>
+            ${isCustom ? '<span class="ex-viewer-tag">Своё упражнение</span>' : ''}
+          </div>
+          <p class="ex-viewer-note">${isCustom
+            ? (image ? 'Ваше изображение хранится только на этом устройстве.' : 'Добавьте своё фото — оно появится в справочнике и во время тренировки.')
+            : 'Изображение: free-exercise-db · общественное достояние.'}</p>
+          ${isCustom ? `
+            <div class="sheet-actions">
+              <button class="btn btn-primary btn-block" type="button" data-action="edit-custom-exercise" data-id="${esc(exercise.id)}">${icon(image ? 'edit' : 'camera')} ${image ? 'Изменить упражнение' : 'Добавить изображение'}</button>
+            </div>
+          ` : ''}
+        </div>
+      `
+    });
+  }
+
+  function changeCalendarMonth(delta) {
+    const currentMonth = monthStart(new Date());
+    const base = monthStart(ui.calendar.month || currentMonth);
+    const next = new Date(base.getFullYear(), base.getMonth() + delta, 1);
+    if (next.getTime() > currentMonth.getTime()) return;
+    ui.calendar.month = next;
+    ui.calendar.selectedDate = next.getFullYear() === currentMonth.getFullYear() && next.getMonth() === currentMonth.getMonth()
+      ? todayKey()
+      : null;
+    openCalendarSheet(false);
+  }
+
+  function openCalendarSheet(resetToToday = true) {
+    const now = new Date();
+    if (resetToToday || !ui.calendar.month) {
+      ui.calendar.month = monthStart(now);
+      ui.calendar.selectedDate = todayKey();
+    }
+    const currentMonth = monthStart(now);
+    const month = monthStart(ui.calendar.month || now);
+    ui.calendar.month = month;
+    const today = todayKey();
+    const selectedDate = ui.calendar.selectedDate;
+    const workoutsByDay = new Map();
+    state.workouts.forEach((workout) => {
+      const key = dateKey(workout.startedAt);
+      if (!workoutsByDay.has(key)) workoutsByDay.set(key, []);
+      workoutsByDay.get(key).push(workout);
+    });
+    workoutsByDay.forEach((items) => items.sort((a, b) => a.startedAt - b.startedAt));
+
+    const year = month.getFullYear();
+    const monthIndex = month.getMonth();
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    const leading = (new Date(year, monthIndex, 1).getDay() + 6) % 7;
+    const cells = [];
+    for (let index = 0; index < leading; index += 1) {
+      cells.push('<span class="cal-day cal-day-empty" aria-hidden="true"></span>');
+    }
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const key = `${year}-${pad2(monthIndex + 1)}-${pad2(day)}`;
+      const count = (workoutsByDay.get(key) || []).length;
+      const future = key > today;
+      const selected = key === selectedDate;
+      const classes = ['cal-day', key === today ? 'today' : '', selected ? 'selected' : '', count ? 'has-workouts' : ''].filter(Boolean).join(' ');
+      const dots = count > 0
+        ? Array.from({ length: Math.min(count, 3) }, () => '<span class="cal-dot"></span>').join('')
+        : '';
+      const label = `${formatFullWeekdayDate(new Date(year, monthIndex, day, 12).getTime())}${count ? `, тренировок: ${count}` : ''}${future ? ', будущая дата' : ''}`;
+      cells.push(`
+        <button class="${classes}" type="button" data-action="calendar-day" data-date="${key}" ${future ? 'disabled' : ''} aria-pressed="${selected}" aria-label="${esc(label)}">
+          <span class="cal-day-number">${day}</span>
+          <span class="cal-day-dots" aria-hidden="true">${dots}</span>
+        </button>
+      `);
+    }
+    while (cells.length % 7 !== 0) {
+      cells.push('<span class="cal-day cal-day-empty" aria-hidden="true"></span>');
+    }
+
+    let selectionHtml = '';
+    if (selectedDate && isValidDateKey(selectedDate)) {
+      const selected = dateFromKey(selectedDate);
+      const selectedTime = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate(), 12).getTime();
+      const items = workoutsByDay.get(selectedDate) || [];
+      const countText = items.length
+        ? `${items.length} ${plural(items.length, ['тренировка', 'тренировки', 'тренировок'])}`
+        : 'тренировок нет';
+      const list = items.map((workout) => `
+        <button class="cal-workout" type="button" data-action="open-workout" data-id="${esc(workout.id)}">
+          <span class="cal-workout-icon">${icon('dumbbell')}</span>
+          <span class="cal-workout-copy">
+            <strong>${esc(workout.name)}</strong>
+            <small>${formatTime(workout.startedAt)} · ${workout.totalSets} ${plural(workout.totalSets, ['подход', 'подхода', 'подходов'])} · ${fmtVolume(workout.totalVolume)} кг</small>
+          </span>
+          ${icon('chevronRight', 'row-chevron')}
+        </button>
+      `).join('');
+      let action = '';
+      if (selectedDate < today) {
+        if (draft) {
+          action = `
+            <p class="calendar-note">${icon('info')}<span>Сначала завершите или отмените активную тренировку, затем можно будет добавить прошлую.</span></p>
+            <button class="btn btn-secondary btn-block" type="button" data-action="resume-workout">Продолжить активную тренировку</button>
+          `;
+        } else {
+          action = `<button class="btn btn-primary btn-block calendar-add-btn" type="button" data-action="calendar-add" data-date="${esc(selectedDate)}">${icon('plus')} Добавить тренировку за ${formatDayMonthGenitive(selectedTime)}</button>`;
+        }
+      } else if (selectedDate === today) {
+        action = `<p class="calendar-note">${icon('info')}<span>Тренировку за сегодня начните с главного экрана — она будет идти в реальном времени и сохранится автоматически.</span></p>`;
+      }
+      selectionHtml = `
+        <div class="calendar-day-panel" aria-live="polite">
+          <div class="calendar-day-head">
+            <h3 class="calendar-day-heading">${formatFullWeekdayDate(selectedTime)}</h3>
+            <span class="calendar-day-count">${countText}</span>
+          </div>
+          ${list ? `<div class="calendar-day-list">${list}</div>` : ''}
+          ${action}
+        </div>
+      `;
+    } else {
+      selectionHtml = `
+        <div class="calendar-day-panel">
+          <p class="calendar-note">${icon('info')}<span>Выберите день в календаре, чтобы добавить тренировку или посмотреть записи.</span></p>
+        </div>
+      `;
+    }
+
+    openSheet({
+      kicker: 'История',
+      title: 'Календарь',
+      body: `
+        <p class="sheet-lead">Отмечайте пройденные дни и добавляйте тренировки за прошлые даты — они попадут в историю, объём и личные рекорды.</p>
+        <div class="cal-nav">
+          <button class="icon-btn ghost sm" type="button" data-action="calendar-prev" aria-label="Предыдущий месяц">${icon('chevronLeft')}</button>
+          <strong class="cal-month-title">${formatMonthYear(month.getTime())}</strong>
+          <button class="icon-btn ghost sm" type="button" data-action="calendar-next" aria-label="Следующий месяц" ${month.getTime() >= currentMonth.getTime() ? 'disabled' : ''}>${icon('chevronRight')}</button>
+        </div>
+        <div class="cal-weekdays" aria-hidden="true"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div>
+        <div class="cal-grid" role="group" aria-label="Календарь: ${formatMonthYear(month.getTime())}">${cells.join('')}</div>
+        <div class="cal-meta">
+          <span class="cal-legend"><i></i> есть тренировки</span>
+          <button class="text-btn" type="button" data-action="calendar-today">Сегодня</button>
+        </div>
+        ${selectionHtml}
+      `
+    });
+  }
+
+  function openCalendarAddSheet(dateValue) {
+    if (draft) {
+      toast('Сначала завершите активную тренировку');
+      return;
+    }
+    if (!isValidDateKey(dateValue) || dateValue >= todayKey()) {
+      toast('Выберите прошедшую дату');
+      return;
+    }
+    ui.calendar.selectedDate = dateValue;
+    const date = dateFromKey(dateValue);
+    const dateTime = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12).getTime();
+    const customTemplates = state.templates.length
+      ? `<h3 class="sheet-section-title">Мои шаблоны</h3><div class="start-list">${state.templates.map((template) => startOption(template, 'past-start-template')).join('')}</div>`
+      : '';
+    openSheet({
+      kicker: 'Прошлая тренировка',
+      title: 'Добавить тренировку',
+      body: `
+        <p class="sheet-lead">Укажите время и длительность, затем выберите шаблон. Подходы и упражнения можно будет изменить.</p>
+        <button class="calendar-back" type="button" data-action="calendar-back">${icon('chevronLeft')} Выбрать другой день</button>
+        <div class="past-date-banner">${icon('calendar')}<span>${formatFullWeekdayDate(dateTime)}</span></div>
+        <div class="past-form-grid">
+          <label class="field-label">Время начала
+            <input class="input" id="past-time" type="time" value="18:00" required>
+          </label>
+          <label class="field-label">Длительность, мин
+            <input class="input" id="past-duration" type="number" inputmode="numeric" min="5" max="600" step="5" value="60" required>
+          </label>
+        </div>
+        <button class="btn btn-primary btn-block past-start-blank" type="button" data-action="past-start-blank">${icon('plus')} Пустая тренировка</button>
+        ${customTemplates}
+        <h3 class="sheet-section-title">Программы</h3>
+        <div class="start-list">${BUILTIN_TEMPLATES.map((template) => startOption(template, 'past-start-template')).join('')}</div>
+        <p class="sheet-note">Тренировка сохранится за выбранную дату и попадёт в календарь, историю, объём и личные рекорды.</p>
+      `
+    });
+  }
+
+  function openPastDetailsForm() {
+    if (!draft || !draft.backdated) return;
+    openSheet({
+      kicker: 'Прошлая тренировка',
+      title: 'Дата и время',
+      body: `
+        <p class="sheet-lead">Измените дату, время начала или длительность. Тренировка останется в календаре и статистике.</p>
+        <form class="form-stack" data-form="past-details" novalidate>
+          <label class="field-label">Дата
+            <input class="input" type="date" name="date" value="${dateKey(draft.startedAt)}" max="${pastDateMaxKey()}" required>
+          </label>
+          <div class="past-form-grid">
+            <label class="field-label">Время начала
+              <input class="input" type="time" name="time" value="${formatTime(draft.startedAt)}" required>
+            </label>
+            <label class="field-label">Длительность, мин
+              <input class="input" type="number" inputmode="numeric" name="duration" min="5" max="600" step="5" value="${clampInt(draft.durationMin, 5, 600, 60)}" required>
+            </label>
+          </div>
+          <div class="sheet-actions">
+            <button class="btn btn-primary btn-block" type="submit">${icon('check')} Сохранить изменения</button>
+            <button class="btn btn-secondary btn-block" type="button" data-action="open-workout-menu">Назад</button>
+          </div>
+        </form>
       `
     });
   }
@@ -2080,6 +2499,7 @@
   }
 
   function updateTimerDom() {
+    if (!draft || draft.backdated) return;
     const now = Date.now();
     if (ui.screen === 'workout' && draft) {
       const timer = $('#workout-timer');
@@ -2147,7 +2567,9 @@
       name: 'Тренировка',
       startedAt: Date.now(),
       exercises: [],
-      restTimer: null
+      restTimer: null,
+      backdated: false,
+      durationMin: null
     };
     persistDraft();
     closeSheet();
@@ -2167,11 +2589,12 @@
       toast('Шаблон не найден');
       return;
     }
+    const startedAt = Date.now();
     const exercises = template.exercises
       .map((item) => {
         const exercise = findExercise(item.exerciseId);
         if (!exercise) return null;
-        return makeDraftExercise(exercise, clampInt(item.sets, 1, 12, 3), clampInt(item.reps, 1, 200, 10));
+        return makeDraftExercise(exercise, clampInt(item.sets, 1, 12, 3), clampInt(item.reps, 1, 200, 10), startedAt);
       })
       .filter(Boolean);
     if (!exercises.length) {
@@ -2181,13 +2604,77 @@
     draft = {
       id: uid('w'),
       name: template.name,
-      startedAt: Date.now(),
+      startedAt,
       exercises,
-      restTimer: null
+      restTimer: null,
+      backdated: false,
+      durationMin: null
     };
     persistDraft();
     closeSheet();
     ui.screen = 'workout';
+    renderView({ scroll: 'top' });
+  }
+
+  function startPastWorkout(templateId) {
+    if (draft) {
+      closeSheet();
+      ui.screen = 'workout';
+      renderView({ scroll: 'top' });
+      return;
+    }
+    const dateValue = ui.calendar.selectedDate;
+    if (!isValidDateKey(dateValue) || dateValue >= todayKey()) {
+      toast('Выберите прошедшую дату в календаре');
+      return;
+    }
+    const timeInput = $('#past-time');
+    const durationInput = $('#past-duration');
+    const timeValue = timeInput ? timeInput.value : '';
+    if (!isValidTimeString(timeValue)) {
+      toast('Укажите время начала тренировки');
+      if (timeInput) timeInput.focus();
+      return;
+    }
+    const durationValue = Number(durationInput ? durationInput.value : NaN);
+    if (!Number.isFinite(durationValue) || durationValue < 5 || durationValue > 600) {
+      toast('Укажите длительность от 5 до 600 минут');
+      if (durationInput) durationInput.focus();
+      return;
+    }
+    const durationMin = Math.round(durationValue);
+    const startedAt = dateTimeFromKey(dateValue, timeValue);
+    const template = templateId ? findTemplate(templateId) : null;
+    if (templateId && !template) {
+      toast('Шаблон не найден');
+      return;
+    }
+    const exercises = template
+      ? template.exercises
+        .map((item) => {
+          const exercise = findExercise(item.exerciseId);
+          if (!exercise) return null;
+          return makeDraftExercise(exercise, clampInt(item.sets, 1, 12, 3), clampInt(item.reps, 1, 200, 10), startedAt);
+        })
+        .filter(Boolean)
+      : [];
+    if (template && !exercises.length) {
+      toast('В шаблоне нет доступных упражнений');
+      return;
+    }
+    draft = {
+      id: uid('w'),
+      name: template ? template.name : 'Тренировка',
+      startedAt,
+      exercises,
+      restTimer: null,
+      backdated: true,
+      durationMin
+    };
+    persistDraft();
+    closeSheet();
+    ui.screen = 'workout';
+    ui.tab = 'history';
     renderView({ scroll: 'top' });
   }
 
@@ -2218,8 +2705,10 @@
         return;
       }
       set.done = true;
-      const restSeconds = normalizeRest(state.settings.restSeconds);
-      draft.restTimer = { endsAt: Date.now() + restSeconds * 1000, duration: restSeconds };
+      if (!draft.backdated) {
+        const restSeconds = normalizeRest(state.settings.restSeconds);
+        draft.restTimer = { endsAt: Date.now() + restSeconds * 1000, duration: restSeconds };
+      }
       persistDraft();
       renderView({ scroll: 'preserve' });
     } else {
@@ -2289,7 +2778,7 @@
       toast('Это упражнение уже есть в тренировке');
       return;
     }
-    const instance = makeDraftExercise(exercise, 0, 10);
+    const instance = makeDraftExercise(exercise, 0, 10, draft.startedAt);
     draft.exercises.push(instance);
     persistDraft();
     closeSheet();
@@ -2300,6 +2789,7 @@
 
   function saveWorkout(includePending) {
     if (!draft) return;
+    const wasBackdated = Boolean(draft.backdated);
     const oldPrMap = buildPrMap(state.workouts);
     const workout = buildWorkoutFromDraft(includePending);
     if (!workout) {
@@ -2312,20 +2802,21 @@
     persistDraft();
     saveState();
     ui.screen = 'tabs';
-    ui.tab = 'home';
+    ui.tab = wasBackdated ? 'history' : 'home';
     renderView({ scroll: 'top' });
-    openFinishSummary(workout, newPrs);
+    openFinishSummary(workout, newPrs, { backdated: wasBackdated });
   }
 
   function discardWorkout() {
     if (!draft) return;
+    const wasBackdated = Boolean(draft.backdated);
     draft = null;
     persistDraft();
     closeSheet();
     ui.screen = 'tabs';
-    ui.tab = 'home';
+    ui.tab = wasBackdated ? 'history' : 'home';
     renderView({ scroll: 'top' });
-    toast('Тренировка отменена');
+    toast(wasBackdated ? 'Добавление тренировки отменено' : 'Тренировка отменена');
   }
 
   // ---------------------------------------------------------------------------
@@ -2379,7 +2870,7 @@
 
   function readImportFile(file) {
     if (!file) return;
-    if (file.size > 4 * 1024 * 1024) {
+    if (file.size > 25 * 1024 * 1024) {
       toast('Файл слишком большой');
       return;
     }
@@ -2495,29 +2986,219 @@
     toast(existing ? 'Вес за сегодня обновлён' : 'Вес записан');
   }
 
+  function exerciseImagePlaceholderHtml() {
+    return `<div class="custom-image-placeholder">${icon('camera')}<span>Добавьте фото упражнения</span></div>`;
+  }
+
+  function setExerciseFormPreview(form, dataUrl) {
+    const preview = $('#custom-image-preview', form);
+    const removeButton = $('[data-action="remove-exercise-image"]', form);
+    if (preview) {
+      preview.innerHTML = dataUrl
+        ? `<img src="${esc(dataUrl)}" alt="Изображение упражнения">`
+        : exerciseImagePlaceholderHtml();
+      preview.classList.remove('is-loading');
+    }
+    if (removeButton) removeButton.hidden = !dataUrl;
+  }
+
+  function clearExerciseFormImage(form) {
+    if (!form) return;
+    if (form.elements.image) form.elements.image.value = '';
+    setExerciseFormPreview(form, '');
+  }
+
+  function readExerciseImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('decode'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function loadExerciseImage(source) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('decode'));
+      image.src = source;
+    });
+  }
+
+  async function prepareExerciseImage(file) {
+    if (!file) throw new Error('decode');
+    if (file.type && !file.type.startsWith('image/')) throw new Error('type');
+    if (file.size > 12 * 1024 * 1024) throw new Error('size');
+    const source = await readExerciseImageFile(file);
+    const image = await loadExerciseImage(source);
+    if (!image.naturalWidth || !image.naturalHeight) throw new Error('decode');
+
+    const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight));
+    const targetWidth = Math.max(1, Math.round(image.naturalWidth * scale));
+    const targetHeight = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('decode');
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    context.fillStyle = '#1c241d';
+    context.fillRect(0, 0, targetWidth, targetHeight);
+    context.drawImage(image, 0, 0, targetWidth, targetHeight);
+
+    const encode = (sourceCanvas, quality) => {
+      let data = sourceCanvas.toDataURL('image/webp', quality);
+      if (!data.startsWith('data:image/webp')) data = sourceCanvas.toDataURL('image/jpeg', quality);
+      return data;
+    };
+
+    let quality = 0.82;
+    let dataUrl = encode(canvas, quality);
+    while (dataUrl.length > 120000 && quality > 0.5) {
+      quality -= 0.08;
+      dataUrl = encode(canvas, quality);
+    }
+    if (dataUrl.length > MAX_EXERCISE_IMAGE_LENGTH) {
+      const smallScale = Math.min(1, 480 / Math.max(targetWidth, targetHeight));
+      const smallWidth = Math.max(1, Math.round(targetWidth * smallScale));
+      const smallHeight = Math.max(1, Math.round(targetHeight * smallScale));
+      const small = document.createElement('canvas');
+      small.width = smallWidth;
+      small.height = smallHeight;
+      const smallContext = small.getContext('2d');
+      if (!smallContext) throw new Error('decode');
+      smallContext.imageSmoothingEnabled = true;
+      smallContext.imageSmoothingQuality = 'high';
+      smallContext.fillStyle = '#1c241d';
+      smallContext.fillRect(0, 0, smallWidth, smallHeight);
+      smallContext.drawImage(canvas, 0, 0, smallWidth, smallHeight);
+      dataUrl = encode(small, 0.72);
+    }
+    const normalized = normalizeExerciseImage(dataUrl);
+    if (!normalized) throw new Error('large');
+    return normalized;
+  }
+
+  async function handleCustomExerciseImageFile(input) {
+    const form = input.closest('form[data-form="custom-exercise"]');
+    if (!form) return;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    if (form.dataset.imageBusy === '1') {
+      toast('Подождите, изображение ещё обрабатывается');
+      return;
+    }
+    const preview = $('#custom-image-preview', form);
+    form.dataset.imageBusy = '1';
+    if (preview) preview.classList.add('is-loading');
+    try {
+      const dataUrl = await prepareExerciseImage(file);
+      if (!form.isConnected) return;
+      form.elements.image.value = dataUrl;
+      setExerciseFormPreview(form, dataUrl);
+    } catch (error) {
+      const messages = {
+        type: 'Можно загрузить только изображение',
+        size: 'Файл слишком большой — выберите изображение до 12 МБ',
+        large: 'Не удалось уменьшить изображение. Попробуйте другое фото',
+        decode: 'Не удалось открыть изображение. Попробуйте JPG, PNG или WebP'
+      };
+      toast(messages[error.message] || 'Не удалось обработать изображение');
+    } finally {
+      delete form.dataset.imageBusy;
+      if (preview) preview.classList.remove('is-loading');
+    }
+  }
+
   function submitCustomExercise(form) {
+    if (form.dataset.imageBusy === '1') {
+      toast('Подождите, изображение ещё обрабатывается');
+      return;
+    }
+    const existingId = form.dataset.exerciseId || '';
+    const editing = existingId
+      ? state.customExercises.find((exercise) => exercise.id === existingId) || null
+      : null;
     const name = String(form.elements.name.value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
     if (name.length < 2) {
       toast('Введите название упражнения');
       form.elements.name.focus();
       return;
     }
-    if (allExercises().some((exercise) => exercise.name.toLowerCase() === name.toLowerCase())) {
+    if (allExercises().some((exercise) => exercise.id !== existingId && exercise.name.toLowerCase() === name.toLowerCase())) {
       toast('Такое упражнение уже есть в справочнике');
       form.elements.name.focus();
       return;
     }
     const muscle = MUSCLE_ORDER.includes(form.elements.muscle.value) ? form.elements.muscle.value : 'chest';
     const equipment = String(form.elements.equipment.value || '').trim().replace(/\s+/g, ' ').slice(0, 30) || 'Другое';
+    const rawImage = String(form.elements.image.value || '');
+    const image = normalizeExerciseImage(rawImage);
+    if (rawImage && !image) {
+      toast('Не удалось сохранить изображение. Выберите другое фото');
+      return;
+    }
+
+    if (editing) {
+      const previous = { ...editing };
+      const historyChanges = [];
+      let draftExercise = null;
+      let previousDraftExercise = null;
+      editing.name = name;
+      editing.muscle = muscle;
+      editing.equipment = equipment;
+      editing.image = image;
+      editing.custom = true;
+      state.workouts.forEach((workout) => {
+        workout.exercises.forEach((exercise) => {
+          if (exercise.exerciseId !== editing.id) return;
+          historyChanges.push({ exercise, name: exercise.name, muscle: exercise.muscle });
+          exercise.name = name;
+          exercise.muscle = muscle;
+        });
+      });
+      if (draft) {
+        draftExercise = draft.exercises.find((exercise) => exercise.exerciseId === editing.id) || null;
+        if (draftExercise) {
+          previousDraftExercise = { name: draftExercise.name, muscle: draftExercise.muscle };
+          draftExercise.name = name;
+          draftExercise.muscle = muscle;
+        }
+      }
+      if (!saveState()) {
+        Object.assign(editing, previous);
+        historyChanges.forEach((change) => {
+          change.exercise.name = change.name;
+          change.exercise.muscle = change.muscle;
+        });
+        if (draftExercise && previousDraftExercise) Object.assign(draftExercise, previousDraftExercise);
+        toast('Недостаточно места для сохранения. Удалите лишние фото или сделайте резервную копию.');
+        return;
+      }
+      if (draft) persistDraft();
+      closeSheet();
+      renderView({ scroll: 'preserve' });
+      toast('Упражнение обновлено');
+      return;
+    }
+
     const custom = {
       id: uid('ex'),
       name,
       muscle,
       equipment,
+      image,
       custom: true
     };
-    state.customExercises.push({ id: custom.id, name: custom.name, muscle: custom.muscle, equipment: custom.equipment, custom: true });
-    saveState();
+    state.customExercises.push({ ...custom });
+    if (!saveState()) {
+      state.customExercises.pop();
+      toast('Недостаточно места для сохранения. Удалите лишние фото или сделайте резервную копию.');
+      return;
+    }
 
     if (!draft) {
       closeSheet();
@@ -2525,7 +3206,7 @@
       toast('Упражнение добавлено в справочник');
       return;
     }
-    const instance = makeDraftExercise({ ...custom, custom: true }, 3, 10);
+    const instance = makeDraftExercise(custom, 3, 10, draft.startedAt);
     draft.exercises.push(instance);
     persistDraft();
     closeSheet();
@@ -2564,6 +3245,34 @@
     toast('Шаблон сохранён');
   }
 
+  function submitPastDetailsForm(form) {
+    if (!draft || !draft.backdated) return;
+    const dateValue = String(form.elements.date.value || '');
+    const timeValue = String(form.elements.time.value || '');
+    const durationValue = Number(form.elements.duration.value);
+    if (!isValidDateKey(dateValue) || dateValue >= todayKey()) {
+      toast('Выберите прошедшую дату');
+      form.elements.date.focus();
+      return;
+    }
+    if (!isValidTimeString(timeValue)) {
+      toast('Укажите время начала тренировки');
+      form.elements.time.focus();
+      return;
+    }
+    if (!Number.isFinite(durationValue) || durationValue < 5 || durationValue > 600) {
+      toast('Укажите длительность от 5 до 600 минут');
+      form.elements.duration.focus();
+      return;
+    }
+    draft.startedAt = dateTimeFromKey(dateValue, timeValue);
+    draft.durationMin = Math.round(durationValue);
+    persistDraft();
+    closeSheet();
+    renderView({ scroll: 'preserve' });
+    toast('Дата и время изменены');
+  }
+
   // ---------------------------------------------------------------------------
   // Event delegation
   // ---------------------------------------------------------------------------
@@ -2584,6 +3293,25 @@
     'start-blank': () => startBlankWorkout(),
     'start-template': (target) => startTemplateWorkout(target.dataset.templateId),
     'delete-template': (target) => deleteTemplate(target.dataset.id),
+    'open-calendar': () => openCalendarSheet(true),
+    'calendar-prev': () => changeCalendarMonth(-1),
+    'calendar-next': () => changeCalendarMonth(1),
+    'calendar-today': () => {
+      ui.calendar.month = monthStart(new Date());
+      ui.calendar.selectedDate = todayKey();
+      openCalendarSheet(false);
+    },
+    'calendar-day': (target) => {
+      const date = target.dataset.date;
+      if (!isValidDateKey(date) || date > todayKey()) return;
+      ui.calendar.selectedDate = date;
+      openCalendarSheet(false);
+    },
+    'calendar-add': (target) => openCalendarAddSheet(target.dataset.date || ui.calendar.selectedDate),
+    'calendar-back': () => openCalendarSheet(false),
+    'past-start-blank': () => startPastWorkout(null),
+    'past-start-template': (target) => startPastWorkout(target.dataset.templateId),
+    'edit-past-details': () => openPastDetailsForm(),
     'resume-workout': () => {
       if (!draft) return;
       closeSheet();
@@ -2607,6 +3335,12 @@
     },
     'add-exercise': (target) => addExerciseFromPicker(target.dataset.id),
     'open-custom-exercise': () => openCustomExerciseForm(),
+    'edit-custom-exercise': (target) => openCustomExerciseForm(target.dataset.id),
+    'open-exercise-image': (target) => openExerciseImageSheet(target.dataset.exerciseId),
+    'remove-exercise-image': (target) => {
+      const form = target.closest('form');
+      if (form) clearExerciseFormImage(form);
+    },
     'open-workout': (target) => openWorkoutDetail(target.dataset.id),
     'open-workout-menu': () => openWorkoutMenu(),
     'save-template': () => openSaveTemplateForm(),
@@ -2693,6 +3427,9 @@
       case 'save-template':
         submitSaveTemplate(form);
         break;
+      case 'past-details':
+        submitPastDetailsForm(form);
+        break;
       default:
         break;
     }
@@ -2733,6 +3470,10 @@
   function handleChange(event) {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
+    if (target.id === 'custom-exercise-image') {
+      void handleCustomExerciseImageFile(target);
+      return;
+    }
     if (target.id === 'import-file') {
       const file = target.files && target.files[0];
       target.value = '';

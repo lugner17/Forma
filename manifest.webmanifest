@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Форма — дневник тренировок",
   "short_name": "Форма",
-  "description": "Офлайн-дневник тренировок: подходы, вес, отдых, история, личные рекорды и прогресс.",
+  "description": "Офлайн-дневник тренировок: подходы, вес, отдых, календарь, фото упражнений, история, личные рекорды и прогресс.",
   "lang": "ru",
   "dir": "ltr",
   "start_url": "./",
@@ -45,21 +45,35 @@
       "sizes": "780x1688",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "Главный экран: недельный прогресс и быстрый старт"
+      "label": "Главный экран: недельный прогресс, календарь и свои шаблоны"
     },
     {
       "src": "screenshots/workout.png",
       "sizes": "780x1688",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "Активная тренировка: подходы, вес и таймер отдыха"
+      "label": "Тренировка с фотографиями упражнений и таймером отдыха"
+    },
+    {
+      "src": "screenshots/calendar.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Календарь: тренировки по дням и добавление за прошлую дату"
+    },
+    {
+      "src": "screenshots/custom-exercise.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Своё упражнение с загруженным изображением"
     },
     {
       "src": "screenshots/progress.png",
       "sizes": "780x1688",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "Прогресс: объём по неделям и личные рекорды"
+      "label": "Прогресс: объём по неделям, рекорды и вес тела"
     }
   ],
   "shortcuts": [
