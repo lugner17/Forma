@@ -1,0 +1,93 @@
+{
+  "id": "./",
+  "name": "Форма — дневник тренировок",
+  "short_name": "Форма",
+  "description": "Офлайн-дневник тренировок: подходы, вес, отдых, история, личные рекорды и прогресс.",
+  "lang": "ru",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#0d120e",
+  "theme_color": "#0d120e",
+  "categories": ["health", "fitness", "sports"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "screenshots/home.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Главный экран: недельный прогресс и быстрый старт"
+    },
+    {
+      "src": "screenshots/workout.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Активная тренировка: подходы, вес и таймер отдыха"
+    },
+    {
+      "src": "screenshots/progress.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Прогресс: объём по неделям и личные рекорды"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Начать тренировку",
+      "short_name": "Тренировка",
+      "description": "Открыть выбор программы или пустой тренировки",
+      "url": "./?action=start",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "История тренировок",
+      "short_name": "История",
+      "description": "Открыть журнал тренировок",
+      "url": "./?tab=history",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}
