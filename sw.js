@@ -1,5 +1,5 @@
 /* Форма — service worker. Меняйте версию кэша при обновлении файлов приложения. */
-const CACHE_VERSION = 'forma-v1.1.0';
+const CACHE_VERSION = 'forma-v1.2.0';
 const APP_SHELL = [
   './',
   './index.html',

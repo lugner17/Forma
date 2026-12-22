@@ -1,11 +1,13 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const STORAGE_KEY = 'forma.state.v1';
   const DRAFT_KEY = 'forma.active.v1';
   const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
   const MAX_EXERCISE_IMAGE_LENGTH = 180000;
+  const MIN_PAST_DURATION_MIN = 1;
+  const MAX_PAST_DURATION_MIN = 600;
 
   const DEFAULT_SETTINGS = Object.freeze({
     theme: 'system',
@@ -648,8 +650,13 @@
       })
       .filter(Boolean);
     const startedAt = toTimestamp(raw.startedAt, Date.now());
-    const backdated = Boolean(raw.backdated);
-    const durationMin = backdated ? clampInt(raw.durationMin, 5, 600, 60) : null;
+    const editingWorkoutId = typeof raw.editingWorkoutId === 'string' && raw.editingWorkoutId
+      ? raw.editingWorkoutId
+      : null;
+    const backdated = Boolean(raw.backdated || editingWorkoutId);
+    const durationMin = backdated
+      ? clampInt(raw.durationMin, MIN_PAST_DURATION_MIN, MAX_PAST_DURATION_MIN, 60)
+      : null;
     let restTimer = null;
     if (!backdated && raw.restTimer && typeof raw.restTimer === 'object') {
       const endsAt = cleanNumber(raw.restTimer.endsAt, 0);
@@ -663,7 +670,8 @@
       exercises,
       restTimer,
       backdated,
-      durationMin
+      durationMin,
+      editingWorkoutId
     };
   }
 
@@ -728,6 +736,10 @@
 
   function sortedWorkouts() {
     return [...state.workouts].sort((a, b) => (b.startedAt - a.startedAt) || (b.finishedAt - a.finishedAt));
+  }
+
+  function isEditablePastWorkout(workout) {
+    return Boolean(workout) && dateKey(workout.startedAt) < todayKey();
   }
 
   function templateMinutes(template) {
@@ -936,7 +948,9 @@
     if (!exercises.length) return null;
 
     const startedAt = draft.startedAt;
-    const durationMin = draft.backdated ? clampInt(draft.durationMin, 5, 600, 60) : null;
+    const durationMin = draft.backdated
+      ? clampInt(draft.durationMin, MIN_PAST_DURATION_MIN, MAX_PAST_DURATION_MIN, 60)
+      : null;
     const finishedAt = draft.backdated ? startedAt + durationMin * 60 * 1000 : Date.now();
     const totalVolume = exercises.reduce(
       (sum, exercise) => sum + exercise.sets.reduce((exerciseSum, set) => exerciseSum + set.weight * set.reps, 0),
@@ -1142,17 +1156,18 @@
 
   function renderActiveBanner() {
     if (!draft) return '';
-    const isPast = Boolean(draft.backdated);
+    const isEditing = Boolean(draft.editingWorkoutId);
+    const isPast = Boolean(draft.backdated || isEditing);
     const timer = formatClock((Date.now() - draft.startedAt) / 1000);
     const name = draft.name.trim() || 'Тренировка';
     const detail = isPast
-      ? `${formatShortDate(draft.startedAt)} · прошлая тренировка`
+      ? `${formatShortDate(draft.startedAt)} · ${isEditing ? 'редактирование' : 'прошлая тренировка'}`
       : `<span id="banner-timer">${timer}</span>`;
     return `
       <button class="active-banner" type="button" data-action="resume-workout">
         <span class="banner-dot" aria-hidden="true"></span>
         <span class="banner-copy">
-          <strong>${isPast ? 'Прошлая тренировка' : 'Тренировка идёт'}</strong>
+          <strong>${isEditing ? 'Редактирование тренировки' : isPast ? 'Прошлая тренировка' : 'Тренировка идёт'}</strong>
           <small>${esc(name)} · ${detail}</small>
         </span>
         <span class="banner-cta">Продолжить ${icon('chevronRight')}</span>
@@ -1665,14 +1680,18 @@
 
   function workoutView() {
     const stats = getDraftStats();
-    const isPast = Boolean(draft.backdated);
-    const durationMin = isPast ? clampInt(draft.durationMin, 5, 600, 60) : null;
+    const isEditing = Boolean(draft.editingWorkoutId);
+    const isPast = Boolean(draft.backdated || isEditing);
+    const durationMin = isPast
+      ? clampInt(draft.durationMin, MIN_PAST_DURATION_MIN, MAX_PAST_DURATION_MIN, 60)
+      : null;
     const elapsed = (Date.now() - draft.startedAt) / 1000;
     const pastLabel = isPast ? `${formatCompactDate(draft.startedAt)} · ${formatTime(draft.startedAt)} · ${durationMin} мин` : '';
+    const stateLabel = isEditing ? 'редактирование' : isPast ? 'прошлая тренировка' : 'идёт тренировка';
     return `
       <header class="workout-topbar">
         <button class="icon-btn" type="button" data-action="minimize-workout" aria-label="Свернуть тренировку">${icon('chevronLeft')}</button>
-        <span class="workout-state ${isPast ? 'is-past' : ''}"><span class="${isPast ? 'past-dot' : 'live-dot'}" aria-hidden="true"></span>${isPast ? 'прошлая тренировка' : 'идёт тренировка'}</span>
+        <span class="workout-state ${isPast ? 'is-past' : ''}"><span class="${isPast ? 'past-dot' : 'live-dot'}" aria-hidden="true"></span>${stateLabel}</span>
         <button class="icon-btn" type="button" data-action="open-workout-menu" aria-label="Меню тренировки">${icon('more')}</button>
       </header>
       <main class="workout-main">
@@ -1691,6 +1710,7 @@
             <span class="metric-pill">${icon('layers')}<span>${stats.exerciseCount} ${plural(stats.exerciseCount, ['упражнение', 'упражнения', 'упражнений'])}</span></span>
             <span class="metric-pill">${icon('dumbbell')}<span><b id="workout-volume">${fmtVolume(stats.actualVolume)}</b> кг</span></span>
           </div>
+          ${isEditing ? `<p class="edit-note">${icon('info')}<span>Изменения вступят в силу после нажатия «Сохранить».</span></p>` : ''}
         </section>
         <div class="workout-exercises">
           ${draft.exercises.length
@@ -1907,10 +1927,11 @@
 
   function openWorkoutMenu() {
     if (!draft) return;
-    const isPast = Boolean(draft.backdated);
+    const isEditing = Boolean(draft.editingWorkoutId);
+    const isPast = Boolean(draft.backdated || isEditing);
     const canSave = draft.exercises.length > 0;
     openSheet({
-      kicker: isPast ? 'Прошлая тренировка' : 'Тренировка',
+      kicker: isEditing ? 'Редактирование' : isPast ? 'Прошлая тренировка' : 'Тренировка',
       title: 'Действия',
       body: `
         <div class="menu-list">
@@ -1937,8 +1958,8 @@
           <button class="nav-row danger" type="button" data-action="discard-workout">
             <span class="row-icon">${icon('trash')}</span>
             <span class="nav-row-copy">
-              <strong>${isPast ? 'Отменить добавление' : 'Отменить тренировку'}</strong>
-              <span>${isPast ? 'Прошлая тренировка не сохранится' : 'Данные не сохранятся'}</span>
+              <strong>${isEditing ? 'Отменить редактирование' : isPast ? 'Отменить добавление' : 'Отменить тренировку'}</strong>
+              <span>${isEditing ? 'Изменения не сохранятся' : isPast ? 'Прошлая тренировка не сохранится' : 'Данные не сохранятся'}</span>
             </span>
           </button>
         </div>
@@ -1974,17 +1995,23 @@
   function openDiscardConfirm() {
     if (!draft) return;
     const stats = getDraftStats();
-    const isPast = Boolean(draft.backdated);
+    const isEditing = Boolean(draft.editingWorkoutId);
+    const isPast = Boolean(draft.backdated || isEditing);
+    const title = isEditing ? 'Отменить редактирование?' : isPast ? 'Отменить добавление?' : 'Отменить тренировку?';
+    const continueLabel = isEditing ? 'Вернуться к редактированию' : isPast ? 'Вернуться к тренировке' : 'Продолжить тренировку';
+    const discardLabel = isEditing ? 'Отменить редактирование' : isPast ? 'Отменить добавление' : 'Отменить тренировку';
     openSheet({
       kicker: 'Отмена',
-      title: isPast ? 'Отменить добавление?' : 'Отменить тренировку?',
+      title,
       body: `
-        <p class="sheet-lead">${stats.actualSets > 0
-          ? 'Введённые подходы не сохранятся. Это действие нельзя отменить.'
-          : (isPast ? 'Прошлая тренировка ещё не содержит данных. Её можно будет добавить заново.' : 'Тренировка ещё не содержит данных. Её можно будет начать заново.')}</p>
+        <p class="sheet-lead">${isEditing
+          ? 'Введённые изменения не сохранятся. Исходная тренировка останется без изменений.'
+          : stats.actualSets > 0
+            ? 'Введённые подходы не сохранятся. Это действие нельзя отменить.'
+            : (isPast ? 'Прошлая тренировка ещё не содержит данных. Её можно будет добавить заново.' : 'Тренировка ещё не содержит данных. Её можно будет начать заново.')}</p>
         <div class="sheet-actions">
-          <button class="btn btn-primary btn-block" type="button" data-action="close-sheet">${isPast ? 'Вернуться к тренировке' : 'Продолжить тренировку'}</button>
-          <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="discard-confirm">${icon('trash')} ${isPast ? 'Отменить добавление' : 'Отменить тренировку'}</button>
+          <button class="btn btn-primary btn-block" type="button" data-action="close-sheet">${continueLabel}</button>
+          <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="discard-confirm">${icon('trash')} ${discardLabel}</button>
         </div>
       `
     });
@@ -1993,19 +2020,22 @@
   function openFinishFlow() {
     if (!draft) return;
     const stats = getDraftStats();
-    const isPast = Boolean(draft.backdated);
-    const continueLabel = isPast ? 'Вернуться к тренировке' : 'Продолжить тренировку';
-    const saveTitle = isPast ? 'Сохранить тренировку?' : 'Завершить тренировку?';
-    const kicker = isPast ? 'Сохранение' : 'Завершение';
+    const isEditing = Boolean(draft.editingWorkoutId);
+    const isPast = Boolean(draft.backdated || isEditing);
+    const continueLabel = isEditing ? 'Вернуться к редактированию' : isPast ? 'Вернуться к тренировке' : 'Продолжить тренировку';
+    const saveTitle = isEditing ? 'Сохранить изменения?' : isPast ? 'Сохранить тренировку?' : 'Завершить тренировку?';
+    const kicker = isEditing ? 'Редактирование' : isPast ? 'Сохранение' : 'Завершение';
     if (stats.actualSets === 0) {
       openSheet({
         kicker,
         title: isPast ? 'Сохранить без подходов?' : 'Завершить без подходов?',
         body: `
-          <p class="sheet-lead">Вы ещё не заполнили ни одного подхода. ${isPast ? 'Прошлая тренировка не будет сохранена.' : 'Тренировка не будет сохранена.'}</p>
+          <p class="sheet-lead">${isEditing
+            ? 'В тренировке не осталось подходов. Изменения не будут сохранены; чтобы удалить запись, используйте «Удалить тренировку» в её карточке.'
+            : `Вы ещё не заполнили ни одного подхода. ${isPast ? 'Прошлая тренировка не будет сохранена.' : 'Тренировка не будет сохранена.'}`}</p>
           <div class="sheet-actions">
             <button class="btn btn-primary btn-block" type="button" data-action="close-sheet">${continueLabel}</button>
-            <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="discard-confirm">${icon('trash')} ${isPast ? 'Закрыть без сохранения' : 'Завершить без сохранения'}</button>
+            <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="discard-confirm">${icon('trash')} ${isEditing ? 'Отменить редактирование' : isPast ? 'Закрыть без сохранения' : 'Завершить без сохранения'}</button>
           </div>
         `
       });
@@ -2034,42 +2064,49 @@
     }
 
     const elapsed = isPast
-      ? clampInt(draft.durationMin, 5, 600, 60) * 60
+      ? clampInt(draft.durationMin, MIN_PAST_DURATION_MIN, MAX_PAST_DURATION_MIN, 60) * 60
       : (Date.now() - draft.startedAt) / 1000;
     const name = (draft.name || '').trim() || 'Тренировка';
     openSheet({
       kicker,
       title: saveTitle,
       body: `
-        <p class="sheet-lead">${isPast
-          ? `Тренировка «${esc(name)}» за ${formatDayMonthGenitive(draft.startedAt)} будет добавлена в журнал.`
-          : `Тренировка «${esc(name)}» будет сохранена в журнале.`}</p>
+        <p class="sheet-lead">${isEditing
+          ? `Изменения тренировки «${esc(name)}» за ${formatDayMonthGenitive(draft.startedAt)} будут сохранены.`
+          : isPast
+            ? `Тренировка «${esc(name)}» за ${formatDayMonthGenitive(draft.startedAt)} будет добавлена в журнал.`
+            : `Тренировка «${esc(name)}» будет сохранена в журнале.`}</p>
         <div class="finish-preview">
           <div><strong>${isPast ? formatDuration(elapsed) : formatClock(elapsed)}</strong><span>время</span></div>
           <div><strong>${stats.doneSets}</strong><span>подходов</span></div>
           <div><strong>${fmtVolume(stats.doneVolume)}</strong><span>кг объём</span></div>
         </div>
         <div class="sheet-actions">
-          <button class="btn btn-primary btn-block" type="button" data-action="finish-confirm">${icon('check')} ${isPast ? 'Сохранить в историю' : 'Сохранить и завершить'}</button>
+          <button class="btn btn-primary btn-block" type="button" data-action="finish-confirm">${icon('check')} ${isEditing ? 'Сохранить изменения' : isPast ? 'Сохранить в историю' : 'Сохранить и завершить'}</button>
           <button class="btn btn-ghost btn-block" type="button" data-action="close-sheet">${continueLabel}</button>
         </div>
       `
     });
   }
 
-  function openFinishSummary(workout, newPrs, { backdated = false } = {}) {
+  function openFinishSummary(workout, newPrs, { backdated = false, edited = false } = {}) {
     const prText = newPrs.slice(0, 3).map((record) => `${esc(record.name)} — ${fmtNumber(record.weight)} кг × ${record.reps}`).join(' · ');
     const pastLabel = formatDayMonthGenitive(workout.startedAt);
+    const title = edited ? 'Изменения сохранены' : backdated ? 'Тренировка добавлена' : 'Тренировка завершена';
+    const successTitle = edited ? 'Тренировка обновлена' : backdated ? 'Запись добавлена' : 'Отличная работа!';
+    const successCopy = edited
+      ? `«${esc(workout.name)}» за ${pastLabel} обновлена.`
+      : backdated
+        ? `«${esc(workout.name)}» за ${pastLabel} добавлена в журнал.`
+        : `«${esc(workout.name)}» сохранена в журнале.`;
     openSheet({
       kicker: 'Готово',
-      title: backdated ? 'Тренировка добавлена' : 'Тренировка завершена',
+      title,
       body: `
         <div class="success-hero">
           <div class="success-badge">${icon('check')}</div>
-          <h3 class="success-title">${backdated ? 'Запись добавлена' : 'Отличная работа!'}</h3>
-          <p class="success-copy">${backdated
-            ? `«${esc(workout.name)}» за ${pastLabel} добавлена в журнал.`
-            : `«${esc(workout.name)}» сохранена в журнале.`}</p>
+          <h3 class="success-title">${successTitle}</h3>
+          <p class="success-copy">${successCopy}</p>
         </div>
         <div class="summary-grid">
           <div><span>Время</span><strong>${formatDuration(workout.durationSec)}</strong></div>
@@ -2077,7 +2114,7 @@
           <div><span>Объём</span><strong>${fmtVolume(workout.totalVolume)} кг</strong></div>
           <div><span>Упражнения</span><strong>${workout.exercises.length}</strong></div>
         </div>
-        ${newPrs.length ? `
+        ${!edited && newPrs.length ? `
           <div class="pr-callout">
             ${icon('trophy')}
             <div>
@@ -2101,6 +2138,7 @@
       toast('Тренировка не найдена');
       return;
     }
+    const editable = isEditablePastWorkout(workout);
     openSheet({
       kicker: 'Тренировка',
       title: workout.name,
@@ -2133,6 +2171,7 @@
           `;
         }).join('')}
         <div class="sheet-actions">
+          ${editable ? `<button class="btn btn-primary btn-block" type="button" data-action="edit-workout" data-id="${esc(workout.id)}">${icon('edit')} Редактировать тренировку</button>` : ''}
           <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="delete-workout" data-id="${esc(workout.id)}">${icon('trash')} Удалить тренировку</button>
         </div>
       `
@@ -2142,11 +2181,12 @@
   function openDeleteWorkoutConfirm(workoutId) {
     const workout = state.workouts.find((item) => item.id === workoutId);
     if (!workout) return;
+    const cancelsEdit = Boolean(draft && draft.editingWorkoutId === workoutId);
     openSheet({
       kicker: 'Удаление',
       title: 'Удалить тренировку?',
       body: `
-        <p class="sheet-lead">«${esc(workout.name)}» от ${formatDayMonthYear(workout.startedAt)} будет удалена из истории и статистики. Это действие нельзя отменить.</p>
+        <p class="sheet-lead">«${esc(workout.name)}» от ${formatDayMonthYear(workout.startedAt)} будет удалена из истории и статистики.${cancelsEdit ? ' Несохранённые изменения этой тренировки также будут потеряны.' : ''} Это действие нельзя отменить.</p>
         <div class="sheet-actions">
           <button class="btn btn-secondary btn-block" type="button" data-action="open-workout" data-id="${esc(workout.id)}">Назад</button>
           <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="delete-workout-confirm" data-id="${esc(workout.id)}">${icon('trash')} Удалить</button>
@@ -2259,22 +2299,29 @@
       const countText = items.length
         ? `${items.length} ${plural(items.length, ['тренировка', 'тренировки', 'тренировок'])}`
         : 'тренировок нет';
-      const list = items.map((workout) => `
-        <button class="cal-workout" type="button" data-action="open-workout" data-id="${esc(workout.id)}">
-          <span class="cal-workout-icon">${icon('dumbbell')}</span>
-          <span class="cal-workout-copy">
-            <strong>${esc(workout.name)}</strong>
-            <small>${formatTime(workout.startedAt)} · ${workout.totalSets} ${plural(workout.totalSets, ['подход', 'подхода', 'подходов'])} · ${fmtVolume(workout.totalVolume)} кг</small>
-          </span>
-          ${icon('chevronRight', 'row-chevron')}
-        </button>
-      `).join('');
+      const list = items.map((workout) => {
+        const editable = isEditablePastWorkout(workout);
+        return `
+          <div class="cal-workout-row">
+            <button class="cal-workout" type="button" data-action="open-workout" data-id="${esc(workout.id)}">
+              <span class="cal-workout-icon">${icon('dumbbell')}</span>
+              <span class="cal-workout-copy">
+                <strong>${esc(workout.name)}</strong>
+                <small>${formatTime(workout.startedAt)} · ${workout.totalSets} ${plural(workout.totalSets, ['подход', 'подхода', 'подходов'])} · ${fmtVolume(workout.totalVolume)} кг</small>
+              </span>
+              ${icon('chevronRight', 'row-chevron')}
+            </button>
+            ${editable ? `<button class="icon-btn sm cal-workout-edit" type="button" data-action="edit-workout" data-id="${esc(workout.id)}" aria-label="Редактировать тренировку «${esc(workout.name)}»">${icon('edit')}</button>` : ''}
+          </div>
+        `;
+      }).join('');
       let action = '';
       if (selectedDate < today) {
         if (draft) {
+          const isEditing = Boolean(draft.editingWorkoutId);
           action = `
-            <p class="calendar-note">${icon('info')}<span>Сначала завершите или отмените активную тренировку, затем можно будет добавить прошлую.</span></p>
-            <button class="btn btn-secondary btn-block" type="button" data-action="resume-workout">Продолжить активную тренировку</button>
+            <p class="calendar-note">${icon('info')}<span>${isEditing ? 'Сначала сохраните или отмените редактирование текущей тренировки, затем можно будет добавить прошлую.' : 'Сначала завершите или отмените активную тренировку, затем можно будет добавить прошлую.'}</span></p>
+            <button class="btn btn-secondary btn-block" type="button" data-action="resume-workout">${isEditing ? 'Продолжить редактирование' : 'Продолжить активную тренировку'}</button>
           `;
         } else {
           action = `<button class="btn btn-primary btn-block calendar-add-btn" type="button" data-action="calendar-add" data-date="${esc(selectedDate)}">${icon('plus')} Добавить тренировку за ${formatDayMonthGenitive(selectedTime)}</button>`;
@@ -2304,7 +2351,7 @@
       kicker: 'История',
       title: 'Календарь',
       body: `
-        <p class="sheet-lead">Отмечайте пройденные дни и добавляйте тренировки за прошлые даты — они попадут в историю, объём и личные рекорды.</p>
+        <p class="sheet-lead">Отмечайте пройденные дни, добавляйте и редактируйте тренировки за прошлые даты — они попадут в историю, объём и личные рекорды.</p>
         <div class="cal-nav">
           <button class="icon-btn ghost sm" type="button" data-action="calendar-prev" aria-label="Предыдущий месяц">${icon('chevronLeft')}</button>
           <strong class="cal-month-title">${formatMonthYear(month.getTime())}</strong>
@@ -2348,7 +2395,7 @@
             <input class="input" id="past-time" type="time" value="18:00" required>
           </label>
           <label class="field-label">Длительность, мин
-            <input class="input" id="past-duration" type="number" inputmode="numeric" min="5" max="600" step="5" value="60" required>
+            <input class="input" id="past-duration" type="number" inputmode="numeric" min="1" max="600" step="1" value="60" required>
           </label>
         </div>
         <button class="btn btn-primary btn-block past-start-blank" type="button" data-action="past-start-blank">${icon('plus')} Пустая тренировка</button>
@@ -2376,7 +2423,7 @@
               <input class="input" type="time" name="time" value="${formatTime(draft.startedAt)}" required>
             </label>
             <label class="field-label">Длительность, мин
-              <input class="input" type="number" inputmode="numeric" name="duration" min="5" max="600" step="5" value="${clampInt(draft.durationMin, 5, 600, 60)}" required>
+              <input class="input" type="number" inputmode="numeric" name="duration" min="1" max="600" step="1" value="${clampInt(draft.durationMin, MIN_PAST_DURATION_MIN, MAX_PAST_DURATION_MIN, 60)}" required>
             </label>
           </div>
           <div class="sheet-actions">
@@ -2569,7 +2616,8 @@
       exercises: [],
       restTimer: null,
       backdated: false,
-      durationMin: null
+      durationMin: null,
+      editingWorkoutId: null
     };
     persistDraft();
     closeSheet();
@@ -2608,7 +2656,8 @@
       exercises,
       restTimer: null,
       backdated: false,
-      durationMin: null
+      durationMin: null,
+      editingWorkoutId: null
     };
     persistDraft();
     closeSheet();
@@ -2637,8 +2686,8 @@
       return;
     }
     const durationValue = Number(durationInput ? durationInput.value : NaN);
-    if (!Number.isFinite(durationValue) || durationValue < 5 || durationValue > 600) {
-      toast('Укажите длительность от 5 до 600 минут');
+    if (!Number.isFinite(durationValue) || durationValue < MIN_PAST_DURATION_MIN || durationValue > MAX_PAST_DURATION_MIN) {
+      toast('Укажите длительность от 1 до 600 минут');
       if (durationInput) durationInput.focus();
       return;
     }
@@ -2669,7 +2718,61 @@
       exercises,
       restTimer: null,
       backdated: true,
-      durationMin
+      durationMin,
+      editingWorkoutId: null
+    };
+    persistDraft();
+    closeSheet();
+    ui.screen = 'workout';
+    ui.tab = 'history';
+    renderView({ scroll: 'top' });
+  }
+
+  function startEditWorkout(workoutId) {
+    const workout = state.workouts.find((item) => item.id === workoutId);
+    if (!workout) {
+      toast('Тренировка не найдена');
+      return;
+    }
+    if (!isEditablePastWorkout(workout)) {
+      toast('Редактировать можно только прошедшие тренировки');
+      return;
+    }
+    if (draft) {
+      if (draft.editingWorkoutId === workoutId) {
+        closeSheet();
+        ui.screen = 'workout';
+        ui.tab = 'history';
+        renderView({ scroll: 'top' });
+        return;
+      }
+      toast(draft.editingWorkoutId
+        ? 'Сначала сохраните или отмените редактирование текущей тренировки'
+        : 'Сначала завершите или отмените активную тренировку');
+      return;
+    }
+    const exercises = workout.exercises.map((exercise) => ({
+      id: exercise.id || uid('ex'),
+      exerciseId: exercise.exerciseId,
+      name: exercise.name,
+      muscle: exercise.muscle,
+      sets: exercise.sets.map((set) => ({
+        id: set.id || uid('set'),
+        weight: set.weight,
+        reps: set.reps,
+        done: true,
+        touched: false
+      }))
+    }));
+    draft = {
+      id: workout.id,
+      name: workout.name,
+      startedAt: workout.startedAt,
+      exercises,
+      restTimer: null,
+      backdated: true,
+      durationMin: clampInt(Math.round(workout.durationSec / 60), MIN_PAST_DURATION_MIN, MAX_PAST_DURATION_MIN, 60),
+      editingWorkoutId: workout.id
     };
     persistDraft();
     closeSheet();
@@ -2790,33 +2893,48 @@
   function saveWorkout(includePending) {
     if (!draft) return;
     const wasBackdated = Boolean(draft.backdated);
-    const oldPrMap = buildPrMap(state.workouts);
+    const editingWorkoutId = draft.editingWorkoutId || null;
+    const isEditing = Boolean(editingWorkoutId);
+    const oldPrMap = isEditing ? null : buildPrMap(state.workouts);
     const workout = buildWorkoutFromDraft(includePending);
     if (!workout) {
       toast('Нет подходов для сохранения');
       return;
     }
-    const newPrs = findNewPrs(workout, oldPrMap);
-    state.workouts.push(workout);
+    const newPrs = isEditing ? [] : findNewPrs(workout, oldPrMap);
+    let savedAsEdit = false;
+    if (isEditing) {
+      workout.id = editingWorkoutId;
+      const index = state.workouts.findIndex((item) => item.id === editingWorkoutId);
+      if (index >= 0) {
+        state.workouts.splice(index, 1, workout);
+        savedAsEdit = true;
+      } else {
+        state.workouts.push(workout);
+      }
+    } else {
+      state.workouts.push(workout);
+    }
     draft = null;
     persistDraft();
     saveState();
     ui.screen = 'tabs';
-    ui.tab = wasBackdated ? 'history' : 'home';
+    ui.tab = wasBackdated || isEditing ? 'history' : 'home';
     renderView({ scroll: 'top' });
-    openFinishSummary(workout, newPrs, { backdated: wasBackdated });
+    openFinishSummary(workout, newPrs, { backdated: wasBackdated, edited: savedAsEdit });
   }
 
   function discardWorkout() {
     if (!draft) return;
+    const wasEditing = Boolean(draft.editingWorkoutId);
     const wasBackdated = Boolean(draft.backdated);
     draft = null;
     persistDraft();
     closeSheet();
     ui.screen = 'tabs';
-    ui.tab = wasBackdated ? 'history' : 'home';
+    ui.tab = wasBackdated || wasEditing ? 'history' : 'home';
     renderView({ scroll: 'top' });
-    toast(wasBackdated ? 'Добавление тренировки отменено' : 'Тренировка отменена');
+    toast(wasEditing ? 'Редактирование отменено' : wasBackdated ? 'Добавление тренировки отменено' : 'Тренировка отменена');
   }
 
   // ---------------------------------------------------------------------------
@@ -2926,6 +3044,10 @@
   }
 
   function deleteWorkout(workoutId) {
+    if (draft && draft.editingWorkoutId === workoutId) {
+      draft = null;
+      persistDraft();
+    }
     state.workouts = state.workouts.filter((workout) => workout.id !== workoutId);
     saveState();
     closeSheet();
@@ -3260,8 +3382,8 @@
       form.elements.time.focus();
       return;
     }
-    if (!Number.isFinite(durationValue) || durationValue < 5 || durationValue > 600) {
-      toast('Укажите длительность от 5 до 600 минут');
+    if (!Number.isFinite(durationValue) || durationValue < MIN_PAST_DURATION_MIN || durationValue > MAX_PAST_DURATION_MIN) {
+      toast('Укажите длительность от 1 до 600 минут');
       form.elements.duration.focus();
       return;
     }
@@ -3342,6 +3464,7 @@
       if (form) clearExerciseFormImage(form);
     },
     'open-workout': (target) => openWorkoutDetail(target.dataset.id),
+    'edit-workout': (target) => startEditWorkout(target.dataset.id),
     'open-workout-menu': () => openWorkoutMenu(),
     'save-template': () => openSaveTemplateForm(),
     'discard-workout': () => openDiscardConfirm(),
