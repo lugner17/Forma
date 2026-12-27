@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const STORAGE_KEY = 'forma.state.v1';
   const DRAFT_KEY = 'forma.active.v1';
   const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -201,6 +201,8 @@
   let draft = null;
   let toastTimer = null;
   let audioCtx = null;
+  let printCleanup = null;
+  let printPreviousTitle = null;
 
   const ui = {
     tab: 'home',
@@ -1191,6 +1193,143 @@
     `;
   }
 
+  function buildWorkoutReportHtml(workouts) {
+    const ordered = [...workouts].sort((a, b) => b.startedAt - a.startedAt);
+    const count = ordered.length;
+    const totalSets = ordered.reduce((sum, workout) => sum + workout.totalSets, 0);
+    const totalVolume = ordered.reduce((sum, workout) => sum + workout.totalVolume, 0);
+    const totalDuration = ordered.reduce((sum, workout) => sum + workout.durationSec, 0);
+    const oldest = ordered.reduce((earliest, workout) => workout.startedAt < earliest.startedAt ? workout : earliest);
+    const newest = ordered.reduce((latest, workout) => workout.startedAt > latest.startedAt ? workout : latest);
+    const period = dateKey(oldest.startedAt) === dateKey(newest.startedAt)
+      ? formatDayMonthYear(oldest.startedAt)
+      : `${formatDayMonthYear(oldest.startedAt)} — ${formatDayMonthYear(newest.startedAt)}`;
+    const subtitle = count === 1
+      ? `1 тренировка · ${formatDayMonthYear(ordered[0].startedAt)}`
+      : `${count} ${plural(count, ['тренировка', 'тренировки', 'тренировок'])} · ${period}`;
+    const generated = formatDayMonthYear(Date.now());
+    const workoutBlocks = ordered.map((workout) => {
+      const rows = workout.exercises.map((exercise) => `
+        <tr>
+          <td class="ex-name">${esc(exercise.name)}</td>
+          <td><div class="sets">${exercise.sets.map((set, index) => `<span class="set"><b>${index + 1}</b>${esc(performanceLabel(set.weight, set.reps))}</span>`).join('')}</div></td>
+        </tr>`).join('');
+      return `
+        <section class="workout">
+          <div class="workout-head">
+            <h2>${esc(workout.name)}</h2>
+            <div class="workout-when">${formatDayMonthYear(workout.startedAt)} · ${formatTime(workout.startedAt)}</div>
+          </div>
+          <div class="workout-stats">
+            <span><b>${formatDuration(workout.durationSec)}</b> время</span>
+            <span><b>${workout.totalSets}</b> ${plural(workout.totalSets, ['подход', 'подхода', 'подходов'])}</span>
+            <span><b>${fmtVolume(workout.totalVolume)} кг</b> объём</span>
+            <span><b>${workout.exercises.length}</b> ${plural(workout.exercises.length, ['упражнение', 'упражнения', 'упражнений'])}</span>
+          </div>
+          <table class="exercise-table">
+            <thead><tr><th>Упражнение</th><th>Подходы</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </section>`;
+    }).join('');
+    return `<style>
+      #print-report { display: none; }
+      @page { size: A4; margin: 14mm 13mm 15mm; }
+      @media print {
+        html { background: #fff !important; }
+        body.printing-report { margin: 0 !important; padding: 0 !important; overflow: visible !important; height: auto !important; min-height: 0 !important; background: #fff !important; color: #172018 !important; font-family: "Segoe UI", Arial, sans-serif; font-size: 10pt; line-height: 1.45; }
+        body.printing-report > #app,
+        body.printing-report > #sheet,
+        body.printing-report > #toast,
+        body.printing-report > noscript { display: none !important; }
+        body.printing-report > #print-report { display: block !important; }
+        #print-report .report { margin: 0; }
+        #print-report .report-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 9px; border-bottom: 2px solid #1b241d; }
+        #print-report .brand { font-size: 22pt; font-weight: 800; line-height: 1; letter-spacing: -0.045em; }
+        #print-report .brand small { display: block; margin-top: 4px; color: #5b675d; font-size: 7.5pt; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
+        #print-report .report-meta { flex: none; color: #5b675d; font-size: 8pt; text-align: right; }
+        #print-report h1 { margin: 18px 0 2px; font-size: 22pt; line-height: 1.12; letter-spacing: -0.035em; }
+        #print-report .subtitle { margin: 0; color: #5b675d; font-size: 9.5pt; }
+        #print-report .report-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-top: 14px; }
+        #print-report .report-summary div { min-width: 0; padding: 8px 9px; border: 1px solid #d7ded0; border-radius: 7px; }
+        #print-report .report-summary span { display: block; color: #5b675d; font-size: 7pt; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+        #print-report .report-summary b { display: block; margin-top: 2px; font-size: 12pt; line-height: 1.2; }
+        #print-report .workout { margin-top: 18px; break-inside: avoid; page-break-inside: avoid; }
+        #print-report .workout-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 5px; border-bottom: 1.5px solid #1b241d; }
+        #print-report .workout h2 { margin: 0; font-size: 14pt; line-height: 1.25; letter-spacing: -0.02em; }
+        #print-report .workout-when { flex: none; color: #4e5b50; font-size: 8.5pt; text-align: right; }
+        #print-report .workout-stats { display: flex; flex-wrap: wrap; gap: 4px 15px; margin: 7px 0 4px; color: #5b675d; font-size: 8.5pt; }
+        #print-report .workout-stats b { color: #1b241d; font-weight: 700; }
+        #print-report .exercise-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        #print-report .exercise-table th { padding: 5px 8px 4px 0; border-bottom: 1px solid #d7ded0; color: #5b675d; font-size: 7pt; font-weight: 700; letter-spacing: 0.07em; text-align: left; text-transform: uppercase; }
+        #print-report .exercise-table th:first-child { width: 36%; }
+        #print-report .exercise-table td { padding: 5px 8px 5px 0; border-bottom: 1px solid #e7ebe3; vertical-align: top; }
+        #print-report .exercise-table tr { break-inside: avoid; page-break-inside: avoid; }
+        #print-report .ex-name { font-weight: 700; overflow-wrap: anywhere; }
+        #print-report .sets { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+        #print-report .set { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+        #print-report .set b { color: #7a857b; font-size: 7.5pt; font-weight: 600; }
+        #print-report .report-footer { margin-top: 20px; padding-top: 7px; border-top: 1px solid #d7ded0; color: #5b675d; font-size: 8pt; }
+      }
+    </style>
+    <article class="report">
+      <header class="report-head">
+        <div class="brand">форма<small>Дневник тренировок</small></div>
+        <div class="report-meta">PDF-отчёт<br>${generated}</div>
+      </header>
+      <h1>Дневник тренировок</h1>
+      <p class="subtitle">${subtitle}</p>
+      <div class="report-summary">
+        <div><span>Тренировки</span><b>${count}</b></div>
+        <div><span>Подходы</span><b>${totalSets}</b></div>
+        <div><span>Объём</span><b>${fmtVolume(totalVolume)} кг</b></div>
+        <div><span>Время</span><b>${formatDuration(totalDuration)}</b></div>
+      </div>
+      ${workoutBlocks}
+      <footer class="report-footer">Сформировано в приложении «Форма» · ${generated}</footer>
+    </article>`;
+  }
+
+  function cleanupPrintReport() {
+    if (printCleanup) {
+      window.removeEventListener('afterprint', printCleanup);
+      printCleanup = null;
+    }
+    const report = document.getElementById('print-report');
+    if (report) report.remove();
+    document.body.classList.remove('printing-report');
+    if (printPreviousTitle !== null) {
+      document.title = printPreviousTitle;
+      printPreviousTitle = null;
+    }
+  }
+
+  function printWorkoutReport(workouts) {
+    const items = (Array.isArray(workouts) ? workouts : []).filter(Boolean);
+    if (!items.length) {
+      toast('Нет тренировок для экспорта');
+      return;
+    }
+    cleanupPrintReport();
+    const report = document.createElement('div');
+    report.id = 'print-report';
+    report.innerHTML = buildWorkoutReportHtml(items);
+    printPreviousTitle = document.title;
+    document.title = items.length === 1 ? `${items[0].name} — Форма` : 'Тренировки — Форма';
+    document.body.appendChild(report);
+    document.body.classList.add('printing-report');
+    printCleanup = () => cleanupPrintReport();
+    window.addEventListener('afterprint', printCleanup, { once: true });
+    toast('В окне печати выберите «Сохранить как PDF»');
+    try {
+      window.print();
+    } catch (error) {
+      console.error('Не удалось открыть окно печати', error);
+      cleanupPrintReport();
+      toast('Не удалось открыть окно печати');
+    }
+  }
+
   function renderTemplateCard(template) {
     return `
       <button class="template-card" type="button" data-action="start-template" data-template-id="${esc(template.id)}">
@@ -1337,6 +1476,7 @@
         <span>${workouts.length} ${plural(workouts.length, ['тренировка', 'тренировки', 'тренировок'])}</span>
         <span>${fmtVolume(totalVolume)} кг объёма</span>
       </div>
+      <button class="btn btn-secondary btn-block history-export-btn" type="button" data-action="export-pdf-all" title="В окне печати выберите «Сохранить как PDF»">${icon('download')} Экспорт тренировок в PDF</button>
       ${groups.map((group) => `
         <section class="month-group">
           <h2 class="month-title">${group.label}</h2>
@@ -2172,6 +2312,7 @@
         }).join('')}
         <div class="sheet-actions">
           ${editable ? `<button class="btn btn-primary btn-block" type="button" data-action="edit-workout" data-id="${esc(workout.id)}">${icon('edit')} Редактировать тренировку</button>` : ''}
+          <button class="btn btn-secondary btn-block" type="button" data-action="export-pdf-workout" data-id="${esc(workout.id)}" title="В окне печати выберите «Сохранить как PDF»">${icon('download')} Экспортировать в PDF</button>
           <button class="btn btn-ghost btn-danger-text btn-block" type="button" data-action="delete-workout" data-id="${esc(workout.id)}">${icon('trash')} Удалить тренировку</button>
         </div>
       `
@@ -3465,6 +3606,15 @@
     },
     'open-workout': (target) => openWorkoutDetail(target.dataset.id),
     'edit-workout': (target) => startEditWorkout(target.dataset.id),
+    'export-pdf-all': () => printWorkoutReport(sortedWorkouts()),
+    'export-pdf-workout': (target) => {
+      const workout = state.workouts.find((item) => item.id === target.dataset.id);
+      if (!workout) {
+        toast('Тренировка не найдена');
+        return;
+      }
+      printWorkoutReport([workout]);
+    },
     'open-workout-menu': () => openWorkoutMenu(),
     'save-template': () => openSaveTemplateForm(),
     'discard-workout': () => openDiscardConfirm(),

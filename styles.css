@@ -950,6 +950,17 @@ a:focus-visible {
   font-weight: 600;
 }
 
+.history-export-btn {
+  min-height: 44px;
+  margin: 2px 0 3px;
+  font-size: 13px;
+}
+
+.history-export-btn .ic {
+  width: 17px;
+  height: 17px;
+}
+
 .month-group {
   display: flex;
   flex-direction: column;
